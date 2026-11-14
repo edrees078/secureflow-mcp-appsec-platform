@@ -1,10 +1,11 @@
 import { Router } from 'express';
 import type { Router as ExpressRouter, Request, Response, NextFunction, RequestHandler } from 'express';
 import { z } from 'zod';
-import { DomainValidationError, UnauthorizedError } from '@secureflow/shared';
+import { DomainValidationError, SecureFlowError, UnauthorizedError } from '@secureflow/shared';
 import type { IAuthService } from '@secureflow/domain';
 import type { AuthRuntimeConfig } from '../../config/auth.js';
 import type { OidcAuthFlowCoordinator } from '../../auth/oidc-flow.js';
+import { logger } from '../../logger/logger.js';
 import {
   serializeOidcTxnCookie,
   serializeSessionCookie,
@@ -65,6 +66,55 @@ const LogoutBodySchema = z
   })
   .strict();
 
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function getCallbackFailureSummary(statusCode: number): string {
+  if (statusCode >= 500) {
+    return 'An unexpected authentication error occurred. Please start a fresh sign-in.';
+  }
+  if (statusCode === 400) {
+    return 'The authentication callback request was incomplete or invalid. Please start a fresh sign-in.';
+  }
+  return 'This sign-in attempt expired, was already completed, or could not be verified. Please start a fresh sign-in.';
+}
+
+function renderCallbackRecoveryHtml(options: {
+  readonly loginUrl: string;
+  readonly retryLoginUrl: string;
+  readonly statusCode: number;
+}): string {
+  const safeLoginUrl = escapeHtml(options.loginUrl);
+  const safeRetryLoginUrl = escapeHtml(options.retryLoginUrl);
+  const safeSummary = escapeHtml(getCallbackFailureSummary(options.statusCode));
+
+  return `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SecureFlow Sign-In Recovery</title>
+  </head>
+  <body>
+    <main data-testid="oidc-callback-recovery">
+      <h1>Sign-in could not be completed</h1>
+      <p>${safeSummary}</p>
+      <p>HTTP status: ${options.statusCode}. No new session was established from this request.</p>
+      <p>
+        <a href="${safeLoginUrl}">Return to SecureFlow Sign-In</a>
+        &nbsp;|&nbsp;
+        <a href="${safeRetryLoginUrl}">Start a New Keycloak Sign-In</a>
+      </p>
+    </main>
+  </body>
+</html>`;
+}
+
 export interface AuthRouterOptions {
   readonly authService: IAuthService;
   readonly flowCoordinator: OidcAuthFlowCoordinator;
@@ -99,6 +149,11 @@ export function createAuthRouter(options: AuthRouterOptions): ExpressRouter {
     csrfMiddleware,
     bodyParsers = [],
   } = options;
+
+  router.use((_req: Request, res: Response, next: NextFunction): void => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
 
   // 1. GET /login — Public endpoint initiating OIDC Authorization Code Flow with PKCE
   router.get('/login', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
@@ -172,6 +227,43 @@ export function createAuthRouter(options: AuthRouterOptions): ExpressRouter {
         res.redirect(302, redirectTarget);
       }
     } catch (err) {
+      if (!res.headersSent && !res.getHeader('Set-Cookie')) {
+        res.setHeader('Set-Cookie', clearOidcTxnCookie(authConfig.cookies));
+      }
+
+      if (req.accepts(['json', 'html']) === 'html') {
+        const statusCode = err instanceof SecureFlowError ? err.statusCode : 500;
+        if (statusCode >= 500) {
+          logger.error(
+            { err, requestId: req.id, method: req.method },
+            'OIDC callback failed with internal server error',
+          );
+        }
+
+        const loginUrl = resolveBrowserPostLoginRedirect(
+          req,
+          authConfig,
+          '/login?authError=callback_failed',
+        );
+        const retryLoginUrl = resolveBrowserPostLoginRedirect(
+          req,
+          authConfig,
+          '/api/v1/auth/login?returnTo=%2F',
+        );
+
+        res
+          .status(statusCode)
+          .type('html')
+          .send(
+            renderCallbackRecoveryHtml({
+              loginUrl,
+              retryLoginUrl,
+              statusCode,
+            }),
+          );
+        return;
+      }
+
       next(err);
     }
   });

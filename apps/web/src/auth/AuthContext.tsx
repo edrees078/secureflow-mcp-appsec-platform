@@ -119,10 +119,11 @@ export function AuthProvider({
   );
 
   const applyAuthFailure = useCallback(
-    (err: unknown, mode: 'initial' | 'refresh') => {
+    (err: unknown, mode: 'initial' | 'refresh', wasPreviouslyAuthenticated = false) => {
       if (err instanceof ApiClientError) {
         if (err.status === 401) {
-          const wasAuthenticated = mode === 'refresh' && statusRef.current === 'authenticated';
+          const wasAuthenticated =
+            wasPreviouslyAuthenticated || (mode === 'refresh' && statusRef.current === 'authenticated');
           clearInMemoryAuth(
             'unauthenticated',
             wasAuthenticated
@@ -166,26 +167,44 @@ export function AuthProvider({
     [clearInMemoryAuth],
   );
 
-  const refreshSession = useCallback(async (): Promise<void> => {
-    if (isLoggingOutRef.current) {
-      return;
-    }
+  const verifySession = useCallback(
+    async (options?: { readonly maskExistingSession?: boolean }): Promise<void> => {
+      if (isLoggingOutRef.current) {
+        return;
+      }
 
-    const requestEpoch = ++authEpochRef.current;
-    setStatus((prev) => (prev === 'authenticated' ? prev : 'loading'));
-    try {
-      const snapshot = await apiClient.getMe({ suppressAuthErrorEvents: true });
-      if (requestEpoch !== authEpochRef.current || isLoggingOutRef.current) {
-        return;
+      const wasAuthenticated = statusRef.current === 'authenticated';
+      const requestEpoch = ++authEpochRef.current;
+
+      if (options?.maskExistingSession) {
+        apiClient.clearCsrfToken();
+        setHasCsrfToken(false);
+        setUser(null);
+        setSessionId(null);
+        setStatus('loading');
+      } else {
+        setStatus((prev) => (prev === 'authenticated' ? prev : 'loading'));
       }
-      applySessionSnapshot(snapshot);
-    } catch (err) {
-      if (requestEpoch !== authEpochRef.current || isLoggingOutRef.current) {
-        return;
+
+      try {
+        const snapshot = await apiClient.getMe({ suppressAuthErrorEvents: true });
+        if (requestEpoch !== authEpochRef.current || isLoggingOutRef.current) {
+          return;
+        }
+        applySessionSnapshot(snapshot);
+      } catch (err) {
+        if (requestEpoch !== authEpochRef.current || isLoggingOutRef.current) {
+          return;
+        }
+        applyAuthFailure(err, 'refresh', wasAuthenticated);
       }
-      applyAuthFailure(err, 'refresh');
-    }
-  }, [apiClient, applyAuthFailure, applySessionSnapshot]);
+    },
+    [apiClient, applyAuthFailure, applySessionSnapshot],
+  );
+
+  const refreshSession = useCallback(async (): Promise<void> => {
+    await verifySession({ maskExistingSession: false });
+  }, [verifySession]);
 
   useEffect(() => {
     apiClient.setAuthErrorListeners({
@@ -239,6 +258,35 @@ export function AuthProvider({
       cancelled = true;
     };
   }, [apiClient, applyAuthFailure, applySessionSnapshot]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    const handlePageShow = (event: PageTransitionEvent): void => {
+      if (!event.persisted) {
+        return;
+      }
+      isLoggingOutRef.current = false;
+      setIsLoggingOut(false);
+      void verifySession({ maskExistingSession: true });
+    };
+
+    const handlePopState = (): void => {
+      if (isLoggingOutRef.current) {
+        return;
+      }
+      void verifySession({ maskExistingSession: false });
+    };
+
+    window.addEventListener('pageshow', handlePageShow);
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('pageshow', handlePageShow);
+      window.removeEventListener('popstate', handlePopState);
+    };
+  }, [verifySession]);
 
   const login = useCallback(
     (returnTo?: string): void => {

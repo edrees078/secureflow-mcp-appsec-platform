@@ -42,6 +42,7 @@
     "test:unit": "pnpm --filter @secureflow/domain run test:unit",
     "test:web": "pnpm --filter @secureflow/web test",
     "test:web:browser": "tsx tests/e2e/phase5a-browser-auth-smoke.mts",
+    "test:web:browser:phase5b": "tsx tests/e2e/phase5b-browser-workflows.mts",
     "typecheck": "tsc -b"
   },
   "devDependencies": {

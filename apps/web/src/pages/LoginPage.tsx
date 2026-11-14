@@ -13,6 +13,7 @@ export function LoginPage() {
 
   const searchParams = new URLSearchParams(location.search);
   const queryReturnTo = searchParams.get('returnTo');
+  const queryAuthError = searchParams.get('authError');
   const stateReturnTo = (location.state as LocationLoginState | null)?.returnTo;
   const safeReturnTo = sanitizeReturnToPath(queryReturnTo ?? stateReturnTo ?? '/');
 
@@ -24,10 +25,19 @@ export function LoginPage() {
     return <Navigate to={safeReturnTo} replace />;
   }
 
+  const effectiveNotice =
+    queryAuthError === 'callback_failed' && (!authNotice || authNotice.kind === 'anonymous')
+      ? {
+          kind: 'session_expired' as const,
+          message:
+            'Your previous sign-in attempt expired or could not be verified. Please start a fresh sign-in.',
+        }
+      : authNotice;
+
   const noticeClass =
-    authNotice?.kind === 'access_denied'
+    effectiveNotice?.kind === 'access_denied'
       ? 'sf-alert sf-alert-danger'
-      : authNotice?.kind === 'network_error' || authNotice?.kind === 'session_expired'
+      : effectiveNotice?.kind === 'network_error' || effectiveNotice?.kind === 'session_expired'
         ? 'sf-alert sf-alert-warning'
         : 'sf-alert sf-alert-info';
 
@@ -44,9 +54,9 @@ export function LoginPage() {
           server-managed HttpOnly session cookies and Keycloak OIDC.
         </p>
 
-        {authNotice ? (
+        {effectiveNotice ? (
           <div className={noticeClass} role="status">
-            {authNotice.message}
+            {effectiveNotice.message}
           </div>
         ) : null}
 

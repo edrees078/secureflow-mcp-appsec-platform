@@ -19,6 +19,18 @@ export interface LogoutResult {
   readonly endSessionUrl: string | null;
 }
 
+export interface PaginationMeta {
+  readonly total: number;
+  readonly page: number;
+  readonly limit: number;
+  readonly totalPages: number;
+}
+
+export interface PaginatedResult<T> {
+  readonly items: readonly T[];
+  readonly pagination: PaginationMeta;
+}
+
 export interface ApiErrorPayload {
   readonly error?: {
     readonly code?: string;
@@ -75,6 +87,10 @@ export interface ApiClient {
   }): void;
   request<T>(path: string, options?: ApiRequestOptions): Promise<T>;
   get<T>(path: string, options?: Omit<ApiRequestOptions, 'method' | 'body'>): Promise<T>;
+  getPaginated<T>(
+    path: string,
+    options?: Omit<ApiRequestOptions, 'method' | 'body'>,
+  ): Promise<PaginatedResult<T>>;
   post<T>(path: string, body?: unknown, options?: Omit<ApiRequestOptions, 'method' | 'body'>): Promise<T>;
   patch<T>(path: string, body?: unknown, options?: Omit<ApiRequestOptions, 'method' | 'body'>): Promise<T>;
   del<T>(path: string, body?: unknown, options?: Omit<ApiRequestOptions, 'method' | 'body'>): Promise<T>;
@@ -130,6 +146,18 @@ function isValidLogoutResult(data: unknown): data is LogoutResult {
   );
 }
 
+function isValidPaginationMeta(value: unknown): value is PaginationMeta {
+  if (!isObjectRecord(value)) {
+    return false;
+  }
+  return (
+    typeof value['total'] === 'number' &&
+    typeof value['page'] === 'number' &&
+    typeof value['limit'] === 'number' &&
+    typeof value['totalPages'] === 'number'
+  );
+}
+
 /**
  * Creates a cookie-based, same-origin API client that keeps the session anti-CSRF
  * token strictly in memory (never web storage) and attaches `X-CSRF-Token` on all
@@ -142,7 +170,7 @@ export function createApiClient(
   let onUnauthorized: ((error: ApiClientError) => void) | undefined;
   let onForbidden: ((error: ApiClientError) => void) | undefined;
 
-  async function request<T>(path: string, options?: ApiRequestOptions): Promise<T> {
+  async function executeRawRequest(path: string, options?: ApiRequestOptions): Promise<unknown> {
     const method = normalizeMethod(options?.method);
     const headers = new Headers(options?.headers);
     headers.set('Accept', 'application/json');
@@ -209,7 +237,7 @@ export function createApiClient(
         }
         throw headErr;
       }
-      return undefined as T;
+      return undefined;
     }
 
     let parsedBody: unknown;
@@ -290,6 +318,11 @@ export function createApiClient(
       throw apiError;
     }
 
+    return parsedBody;
+  }
+
+  async function request<T>(path: string, options?: ApiRequestOptions): Promise<T> {
+    const parsedBody = await executeRawRequest(path, options);
     if (isObjectRecord(parsedBody) && 'data' in parsedBody) {
       return parsedBody['data'] as T;
     }
@@ -314,6 +347,31 @@ export function createApiClient(
     request,
     get<T>(path: string, options?: Omit<ApiRequestOptions, 'method' | 'body'>): Promise<T> {
       return request<T>(path, { ...options, method: 'GET' });
+    },
+    async getPaginated<T>(
+      path: string,
+      options?: Omit<ApiRequestOptions, 'method' | 'body'>,
+    ): Promise<PaginatedResult<T>> {
+      const parsedBody = await executeRawRequest(path, { ...options, method: 'GET' });
+      if (!isObjectRecord(parsedBody) || !Array.isArray(parsedBody['data'])) {
+        throw new ApiClientError({
+          status: 500,
+          code: 'INVALID_RESPONSE',
+          kind: 'invalid_response',
+          message: 'API returned unexpected paginated response payload',
+        });
+      }
+      const items = parsedBody['data'] as T[];
+      const rawPagination = parsedBody['pagination'];
+      const pagination: PaginationMeta = isValidPaginationMeta(rawPagination)
+        ? rawPagination
+        : {
+            total: items.length,
+            page: 1,
+            limit: Math.max(items.length, 1),
+            totalPages: 1,
+          };
+      return { items, pagination };
     },
     post<T>(
       path: string,

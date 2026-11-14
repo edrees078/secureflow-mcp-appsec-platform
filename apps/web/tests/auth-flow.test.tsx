@@ -580,4 +580,101 @@ describe('Phase 5A React BFF Authentication Integration', () => {
     const postExpiryHeaders = new Headers(fetchMock.mock.calls[3]?.[1]?.headers);
     expect(postExpiryHeaders.get('X-CSRF-Token')).toBeNull();
   });
+
+  it('13. bfcache restoration (pageshow persisted=true) masks authenticated UI and clears state when revoked on server', async () => {
+    const sessionFixture = createSessionFixture();
+    let resolveRevalidate: ((res: Response) => void) | undefined;
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse({ data: sessionFixture }, 200))
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            resolveRevalidate = resolve;
+          }),
+      );
+
+    const apiClient = createApiClient(fetchMock);
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <AuthProvider apiClient={apiClient} navigator={createNavigatorMock()}>
+          <AppRoutes />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /SecureFlow Authenticated Shell/i })).toBeInTheDocument();
+    });
+    expect(apiClient.hasCsrfToken()).toBe(true);
+
+    // Simulate browser restoring page from bfcache after session revocation
+    const pageShowEvent = new Event('pageshow') as PageTransitionEvent;
+    Object.defineProperty(pageShowEvent, 'persisted', { value: true });
+    window.dispatchEvent(pageShowEvent);
+
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveTextContent(/Restoring your server-managed authentication state/i);
+    });
+    expect(screen.queryByRole('heading', { name: /SecureFlow Authenticated Shell/i })).not.toBeInTheDocument();
+    expect(apiClient.hasCsrfToken()).toBe(false);
+
+    resolveRevalidate?.(
+      jsonResponse({ error: { code: 'UNAUTHORIZED', message: 'Session revoked' } }, 401),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /Sign in to SecureFlow/i })).toBeInTheDocument();
+    });
+    expect(screen.getByRole('status')).toHaveTextContent(/Your session has expired/i);
+    expect(apiClient.hasCsrfToken()).toBe(false);
+  });
+
+  it('14. Browser history popstate revalidates /api/v1/auth/me and callback_failed recovery notice stays safe', async () => {
+    const sessionFixture = createSessionFixture();
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse({ data: sessionFixture }, 200))
+      .mockResolvedValueOnce(
+        jsonResponse({ error: { code: 'UNAUTHORIZED', message: 'Session logged out' } }, 401),
+      );
+
+    const apiClient = createApiClient(fetchMock);
+    render(
+      <MemoryRouter initialEntries={['/workspace']}>
+        <AuthProvider apiClient={apiClient} navigator={createNavigatorMock()}>
+          <AppRoutes />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /SecureFlow Authenticated Shell/i })).toBeInTheDocument();
+    });
+
+    window.dispatchEvent(new Event('popstate'));
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /Sign in to SecureFlow/i })).toBeInTheDocument();
+    });
+    expect(apiClient.hasCsrfToken()).toBe(false);
+
+    // Unauthenticated /login?authError=callback_failed renders safe recovery warning
+    const failedLoginFetch = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      jsonResponse({ error: { code: 'UNAUTHORIZED', message: 'Anonymous' } }, 401),
+    );
+    render(
+      <MemoryRouter initialEntries={['/login?authError=callback_failed']}>
+        <AuthProvider apiClient={createApiClient(failedLoginFetch)} navigator={createNavigatorMock()}>
+          <AppRoutes />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Your previous sign-in attempt expired or could not be verified/i),
+      ).toBeInTheDocument();
+    });
+  });
 });

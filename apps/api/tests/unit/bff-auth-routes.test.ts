@@ -592,4 +592,70 @@ describe('Gate 4B.3 Integrated BFF Authentication Routes & Session/CSRF Wiring',
       '/projects/00000000-0000-0000-0000-000000000001',
     );
   });
+
+  it('sets Cache-Control: no-store on all auth endpoints and returns safe HTML recovery guidance on browser callback failures without clearing valid session cookies', async () => {
+    const loginRes = await request(app).get('/api/v1/auth/login');
+    expect(loginRes.header['cache-control']).toBe('no-store');
+
+    const meRes = await request(app)
+      .get('/api/v1/auth/me')
+      .set('Cookie', `${COOKIE_NAME_DEV_SESSION}=${rawSessionToken}`);
+    expect(meRes.header['cache-control']).toBe('no-store');
+
+    const browserAccept = 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8';
+    const replayHtmlRes = await request(app)
+      .get('/api/v1/auth/callback')
+      .set('Host', '127.0.0.1:3000')
+      .set('Accept', browserAccept)
+      .set('Cookie', `${COOKIE_NAME_DEV_SESSION}=${rawSessionToken}`)
+      .query({ code: '<script>alert(1)</script>', state: 'stale_state', error_description: 'injected_text' });
+
+    expect(replayHtmlRes.status).toBe(401);
+    expect(replayHtmlRes.header['cache-control']).toBe('no-store');
+    expect(replayHtmlRes.header['content-type']).toContain('text/html');
+    expect(replayHtmlRes.text).toContain('Sign-in could not be completed');
+    expect(replayHtmlRes.text).toContain('/login?authError=callback_failed');
+    expect(replayHtmlRes.text).toContain('/api/v1/auth/login?returnTo=%2F');
+    expect(replayHtmlRes.text).not.toContain('<script>');
+    expect(replayHtmlRes.text).not.toContain('injected_text');
+    expect(mockAuthService.establishAuthenticatedSession).not.toHaveBeenCalled();
+
+    const setCookies = replayHtmlRes.header['set-cookie'] as unknown as string[];
+    expect(setCookies.some((c) => c.startsWith(`${COOKIE_NAME_DEV_OIDC_TXN}=`) && c.includes('Max-Age=0'))).toBe(true);
+    expect(setCookies.some((c) => c.startsWith(`${COOKIE_NAME_DEV_SESSION}=`))).toBe(false);
+
+    // Expired OIDC transaction with txn cookie present -> clears txn cookie, returns 401 HTML recovery, no session
+    vi.mocked(mockAuthService.consumeOidcTransaction).mockRejectedValueOnce(
+      new Error('OIDC transaction expired'),
+    );
+    const expiredTxnRes = await request(app)
+      .get('/api/v1/auth/callback')
+      .set('Host', '127.0.0.1:3000')
+      .set('Accept', browserAccept)
+      .set('Cookie', `${COOKIE_NAME_DEV_OIDC_TXN}=${rawTxnToken}`)
+      .query({ code: 'auth_code_expired', state: stateFixture });
+
+    expect(expiredTxnRes.status).toBe(500); // Error handler/HTML maps non-SecureFlowError to 500; with UnauthorizedError -> 401
+    expect(expiredTxnRes.header['content-type']).toContain('text/html');
+    expect(mockAuthService.establishAuthenticatedSession).not.toHaveBeenCalled();
+
+    const { UnauthorizedError: SharedUnauthorizedError } = await import('@secureflow/shared');
+    vi.mocked(mockAuthService.consumeOidcTransaction).mockRejectedValueOnce(
+      new SharedUnauthorizedError('OIDC transaction has expired'),
+    );
+    const expiredUnauthorizedRes = await request(app)
+      .get('/api/v1/auth/callback')
+      .set('Host', '127.0.0.1:3000')
+      .set('Accept', browserAccept)
+      .set('Cookie', `${COOKIE_NAME_DEV_OIDC_TXN}=${rawTxnToken}`)
+      .query({ code: 'auth_code_expired', state: stateFixture });
+
+    expect(expiredUnauthorizedRes.status).toBe(401);
+    expect(expiredUnauthorizedRes.header['cache-control']).toBe('no-store');
+    expect(expiredUnauthorizedRes.header['content-type']).toContain('text/html');
+    expect(expiredUnauthorizedRes.text).toContain('/login?authError=callback_failed');
+    const expiredCookies = expiredUnauthorizedRes.header['set-cookie'] as unknown as string[];
+    expect(expiredCookies.some((c) => c.startsWith(`${COOKIE_NAME_DEV_OIDC_TXN}=`) && c.includes('Max-Age=0'))).toBe(true);
+    expect(expiredCookies.some((c) => c.startsWith(`${COOKIE_NAME_DEV_SESSION}=`))).toBe(false);
+  });
 });
