@@ -13,6 +13,7 @@ export * from './dtos/finding.dto.js';
 export * from './dtos/task.dto.js';
 export * from './dtos/audit.dto.js';
 export * from './dtos/auth.dto.js';
+export * from './dtos/mcp.dto.js';
 
 /**
  * Shared Finding View Record.

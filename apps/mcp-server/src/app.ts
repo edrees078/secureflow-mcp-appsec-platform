@@ -15,7 +15,7 @@ import {
 } from '@modelcontextprotocol/server';
 import { hostHeaderValidation, originValidation } from '@modelcontextprotocol/express';
 import { toNodeHandler } from '@modelcontextprotocol/node';
-import type { ActorContext, DomainServices, UserProfileEntity } from '@secureflow/domain';
+import type { ActorContext, UserProfileEntity } from '@secureflow/domain';
 import type { Logger } from 'pino';
 import { loadMcpConfig, type McpRuntimeConfig } from './config/env.js';
 import {
@@ -25,10 +25,16 @@ import {
   type VerifiedMcpTokenClaims,
 } from './auth/token-verifier.js';
 import { mcpLogger } from './logger/logger.js';
+import {
+  registerReadOnlyMcpTools,
+  type McpToolInvocationLogEntry,
+  type McpToolServices,
+} from './tools/read-only-tools.js';
 
 export const MCP_SERVER_NAME = 'secureflow-mcp-server';
 export const MCP_SERVER_VERSION = '0.1.0';
 export const MCP_MODERN_PROTOCOL_VERSION = '2026-07-28';
+export const DEFAULT_MAX_TOOL_INPUT_ELEMENTS = 64;
 
 export interface McpAuthenticatedSessionContext {
   readonly actor: ActorContext;
@@ -42,6 +48,7 @@ export interface CreateMcpAppOptions {
   readonly verifier?: OAuthTokenVerifier;
   readonly logger?: Logger;
   readonly onAuthenticatedRequest?: (context: McpAuthenticatedSessionContext) => void;
+  readonly onToolInvocation?: (entry: McpToolInvocationLogEntry) => void;
 }
 
 export interface McpAppInstance {
@@ -89,11 +96,13 @@ function createProtectedResourceMetadataRouter(
  * 3. Fail-Closed OAuth 2.1 + Domain Actor Resolution: Every `/mcp` request requires a valid Bearer access token
  *    with the MCP resource audience and `mcp:tools:read` scope, resolved to a PostgreSQL-authoritative
  *    `ActorContext` via `@secureflow/domain` (`AuthService.resolveMcpTokenActor`).
- * 4. Tool Boundary (P6-01 to P6-03 Milestone): Advertises the `tools` capability with zero finding tools
- *    registered until P6-04 through P6-06 are authorized.
+ * 4. Read-Only Authorized MCP Tools (P6-04 to P6-08): Registers `list_my_findings`,
+ *    `get_finding_details`, and `get_remediation_summary` on a fresh per-request `McpServer`
+ *    instance bound strictly to that request's validated `ActorContext`, with strict Zod
+ *    input/output validation and structured tool invocation logging.
  */
 export function createMcpApp(
-  services: Pick<DomainServices, 'authService'>,
+  services: McpToolServices,
   options?: CreateMcpAppOptions,
 ): McpAppInstance {
   const config = options?.config ?? loadMcpConfig(process.env);
@@ -135,7 +144,7 @@ export function createMcpApp(
         era: ctx.era,
       });
 
-      return new McpServer(
+      const server = new McpServer(
         {
           name: MCP_SERVER_NAME,
           version: MCP_SERVER_VERSION,
@@ -144,8 +153,21 @@ export function createMcpApp(
           capabilities: {
             tools: {},
           },
+          maxToolInputElements: DEFAULT_MAX_TOOL_INPUT_ELEMENTS,
         },
       );
+
+      registerReadOnlyMcpTools(server, {
+        actor: extra.actor,
+        user: extra.user,
+        claims: extra.claims,
+        era: ctx.era,
+        services,
+        logger,
+        ...(options?.onToolInvocation ? { onToolInvocation: options.onToolInvocation } : {}),
+      });
+
+      return server;
     },
     {
       legacy: 'stateless',

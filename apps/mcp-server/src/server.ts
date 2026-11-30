@@ -10,6 +10,7 @@ import {
   type McpAuthenticatedSessionContext,
 } from './app.js';
 import { createMcpLogger } from './logger/logger.js';
+import type { McpToolInvocationLogEntry } from './tools/read-only-tools.js';
 
 export interface StartMcpServerOptions {
   readonly config?: McpRuntimeConfig;
@@ -17,6 +18,7 @@ export interface StartMcpServerOptions {
   readonly verifier?: OAuthTokenVerifier;
   readonly logger?: Logger;
   readonly onAuthenticatedRequest?: (context: McpAuthenticatedSessionContext) => void;
+  readonly onToolInvocation?: (entry: McpToolInvocationLogEntry) => void;
 }
 
 export interface RunningMcpServer {
@@ -52,6 +54,7 @@ export async function startMcpServer(
       ...(options?.onAuthenticatedRequest
         ? { onAuthenticatedRequest: options.onAuthenticatedRequest }
         : {}),
+      ...(options?.onToolInvocation ? { onToolInvocation: options.onToolInvocation } : {}),
     });
   } catch (err: unknown) {
     if (ownsServices) {

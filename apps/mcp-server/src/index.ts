@@ -43,7 +43,26 @@ export {
   MCP_SENSITIVE_REDACTION_PATHS,
   redactSensitiveStringPatterns,
   sanitizeMcpLogValue,
+  sanitizeLogToolName,
+  sanitizeLogRequestId,
+  summarizeAndRedactToolArguments,
 } from './logger/logger.js';
+
+export {
+  registerReadOnlyMcpTools,
+  REGISTERED_READ_ONLY_TOOL_NAMES,
+  MAX_MCP_TOOL_INPUT_ELEMENTS,
+  projectFindingToListItem,
+  projectFindingToDetails,
+  projectRemediationSummary,
+  deriveRemediationState,
+  deriveVerificationState,
+  type McpToolInvocationOutcome,
+  type McpToolErrorCategory,
+  type McpToolInvocationLogEntry,
+  type McpToolServices,
+  type RegisterReadOnlyMcpToolsContext,
+} from './tools/read-only-tools.js';
 
 export {
   McpJwtTokenVerifier,

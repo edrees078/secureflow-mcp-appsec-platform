@@ -702,7 +702,11 @@ describe('Phase 6 (P6-01 to P6-03) — MCP Transport Foundation, RFC 9728 PRM & 
         const mcpClient = new Client({ name: 'secureflow-sdk-test-client', version: '2.4.0' });
         await mcpClient.connect(clientTransport);
         const toolsList = await mcpClient.listTools();
-        expect(toolsList.tools).toEqual([]);
+        expect(toolsList.tools.map((t) => t.name)).toEqual([
+          'list_my_findings',
+          'get_finding_details',
+          'get_remediation_summary',
+        ]);
         await mcpClient.close();
 
         // Confirm authoritative ActorContext preserved DEVELOPER role and project membership (ignoring JWT ADMIN claim)
