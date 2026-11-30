@@ -6,12 +6,35 @@
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "dependencies": {
+    "@modelcontextprotocol/express": "2.0.2",
+    "@modelcontextprotocol/node": "2.1.2",
+    "@modelcontextprotocol/server": "2.4.0",
     "@secureflow/domain": "workspace:*",
     "@secureflow/schemas": "workspace:*",
-    "@secureflow/shared": "workspace:*"
+    "@secureflow/shared": "workspace:*",
+    "cors": "2.8.6",
+    "dotenv": "16.4.7",
+    "express": "5.3.0",
+    "helmet": "8.3.0",
+    "jose": "6.2.17",
+    "pino": "10.4.0",
+    "zod": "4.6.7"
   },
   "scripts": {
     "build": "tsc -b",
+    "dev": "tsx watch src/server.ts",
+    "start": "node dist/server.js",
+    "test": "vitest run --exclude 'tests/integration/**'",
+    "test:all": "vitest run",
+    "test:keycloak": "vitest run tests/integration/mcp-keycloak.integration.test.ts",
     "typecheck": "tsc -b"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "2.4.0",
+    "@types/cors": "2.8.19",
+    "@types/express": "5.0.6",
+    "@types/supertest": "7.2.1",
+    "supertest": "7.3.1",
+    "vitest": "5.0.5"
   }
 }

@@ -5,6 +5,7 @@ import {
   CreateOidcTransactionInputSchema,
   DeactivateUserInputSchema,
   RecordAuthFailureInputSchema,
+  ResolveMcpActorInputSchema,
   ResolveSessionInputSchema,
   RevokeSessionInputSchema,
   UpdateUserGlobalRoleInputSchema,
@@ -15,6 +16,7 @@ import {
   type CreateOidcTransactionInput,
   type DeactivateUserInput,
   type RecordAuthFailureInput,
+  type ResolveMcpActorInput,
   type ResolveSessionInput,
   type RevokeSessionInput,
   type UpdateUserGlobalRoleInput,
@@ -42,6 +44,7 @@ import type {
   CreatedOidcTransactionResult,
   EstablishedSessionResult,
   IAuthService,
+  ResolvedMcpActorResult,
   ResolvedSessionActorResult,
 } from './types.js';
 import { handleDatabaseConcurrencyError } from './concurrency-handler.js';
@@ -840,6 +843,87 @@ export class AuthService implements IAuthService {
     return {
       actor,
       session,
+    };
+  }
+
+  /**
+   * Resolves a cryptographically verified MCP OAuth 2.1 access-token identity into a fresh,
+   * PostgreSQL-authoritative ActorContext (Phase 6 — P6-03).
+   *
+   * Security Invariants:
+   * 1. Constant-time issuer binding check (`issuer === expectedIssuer`); mismatch throws `UnauthorizedError` (401).
+   * 2. Explicit `emailVerified === false` rejection (`ForbiddenError` 403).
+   * 3. Looks up local user strictly by immutable `sub` (`userRepo.findBySub(parsed.sub)`).
+   *    Never falls back to `email` lookup when `sub` is unknown (`UnauthorizedError` 401).
+   * 4. If `email` is provided in the token, verifies that `subUser.email.toLowerCase() === normalizedEmail`
+   *    and that no other user row owns `normalizedEmail` (`ForbiddenError` 403 on conflict/inconsistency).
+   * 5. Rejects deactivated users (`!subUser.isActive` or `!authoritativeUser.isActive` -> `ForbiddenError` 403).
+   * 6. Constructs `ActorContext` strictly from PostgreSQL (`authoritativeUser.globalRole` and
+   *    `authoritativeUser.memberships`), never granting Global Admin or project roles from token claims.
+   */
+  public async resolveMcpTokenActor(
+    input: ResolveMcpActorInput,
+  ): Promise<ResolvedMcpActorResult> {
+    const parsedResult = ResolveMcpActorInputSchema.safeParse(input);
+    if (!parsedResult.success) {
+      throw new UnauthorizedError('Invalid or incomplete MCP token identity claims');
+    }
+    const parsed = parsedResult.data;
+
+    if (!constantTimeEqualStrings(parsed.issuer, parsed.expectedIssuer)) {
+      throw new UnauthorizedError('MCP token issuer does not match trusted OIDC issuer');
+    }
+
+    if (parsed.emailVerified === false) {
+      throw new ForbiddenError('Verified email claim is required for MCP authentication');
+    }
+
+    const { userRepo } = this.assertAuthRepos(this.getRootRepos());
+
+    const subUser = await userRepo.findBySub(parsed.sub);
+    if (!subUser) {
+      throw new UnauthorizedError('No registered SecureFlow user found for token subject');
+    }
+
+    if (parsed.email !== undefined) {
+      const normalizedEmail = parsed.email.toLowerCase();
+      if (subUser.email.toLowerCase() !== normalizedEmail) {
+        throw new ForbiddenError(
+          'MCP token email claim is inconsistent with registered subject identity',
+        );
+      }
+
+      const emailUser = await userRepo.findByEmail(normalizedEmail);
+      if (emailUser && emailUser.id !== subUser.id) {
+        throw new ForbiddenError(
+          'MCP token email claim conflicts with another registered user identity',
+        );
+      }
+    }
+
+    if (!subUser.isActive) {
+      throw new ForbiddenError('User account is deactivated');
+    }
+
+    const authoritativeUser = await userRepo.findAuthoritativeUser(subUser.id);
+    if (!authoritativeUser) {
+      throw new UnauthorizedError('Registered user account no longer exists');
+    }
+
+    if (!authoritativeUser.isActive) {
+      throw new ForbiddenError('User account is deactivated');
+    }
+
+    const actor = new ActorContext({
+      id: authoritativeUser.id,
+      globalRole: authoritativeUser.globalRole,
+      isActive: authoritativeUser.isActive,
+      memberships: authoritativeUser.memberships,
+    });
+
+    return {
+      actor,
+      user: subUser,
     };
   }
 

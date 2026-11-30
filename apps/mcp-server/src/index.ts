@@ -8,11 +8,6 @@ export class McpDaemon {
   /**
    * Authorized MCP finding query handler.
    * Mandates authenticated ActorContext to enforce object-level authorization and existence hiding.
-   *
-   * Temporary Prototype Limitation (Sub-Gate 3D.1):
-   * FindingService.getFinding currently returns a 501 NOT_IMPLEMENTED stub pending full
-   * transactional implementation scheduled for Sub-Gate 3D.3. Invoking this method will reject
-   * with SecureFlowError('NOT_IMPLEMENTED', 501).
    */
   public async handleGetFinding(actor: ActorContext, id: string): Promise<FindingEntity> {
     try {
@@ -26,5 +21,52 @@ export class McpDaemon {
   }
 }
 
-// Preserve type reference for MCP presentation layer
 export type { FindingRecord };
+
+export {
+  loadMcpConfig,
+  DEV_DEFAULT_DATABASE_URL,
+  DEFAULT_MCP_HOST,
+  DEFAULT_MCP_PORT,
+  DEFAULT_MCP_RESOURCE_PATH,
+  DEFAULT_MCP_LOGICAL_AUDIENCE,
+  DEFAULT_MCP_ALLOWED_CLIENT_ID,
+  DEFAULT_MCP_REQUIRED_SCOPE,
+  DEFAULT_MAX_REQUEST_BODY_SIZE,
+  type McpRuntimeConfig,
+  type McpOAuthResourceConfig,
+} from './config/env.js';
+
+export {
+  createMcpLogger,
+  mcpLogger,
+  MCP_SENSITIVE_REDACTION_PATHS,
+  redactSensitiveStringPatterns,
+  sanitizeMcpLogValue,
+} from './logger/logger.js';
+
+export {
+  McpJwtTokenVerifier,
+  createMcpBearerAuthMiddleware,
+  ALLOWED_MCP_JWS_ALGORITHMS,
+  type VerifiedMcpTokenClaims,
+  type McpAuthenticatedExtra,
+  type McpTokenVerifierOptions,
+  type CreateMcpBearerAuthMiddlewareOptions,
+} from './auth/token-verifier.js';
+
+export {
+  createMcpApp,
+  MCP_SERVER_NAME,
+  MCP_SERVER_VERSION,
+  MCP_MODERN_PROTOCOL_VERSION,
+  type CreateMcpAppOptions,
+  type McpAppInstance,
+  type McpAuthenticatedSessionContext,
+} from './app.js';
+
+export {
+  startMcpServer,
+  type StartMcpServerOptions,
+  type RunningMcpServer,
+} from './server.js';

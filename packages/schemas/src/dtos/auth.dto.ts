@@ -77,6 +77,27 @@ export const ResolveSessionInputSchema = z
 export type ResolveSessionInput = z.infer<typeof ResolveSessionInputSchema>;
 
 /**
+ * Input DTO for resolving a cryptographically verified MCP OAuth 2.1 access-token
+ * identity into a PostgreSQL-authoritative ActorContext (Phase 6 — P6-03).
+ *
+ * Security Invariants:
+ * - Requires both the token's `issuer` and the resource server's `expectedIssuer`.
+ * - Binds identity exclusively to the immutable OIDC subject (`sub`).
+ * - Never accepts caller-supplied actor IDs or global/project role claims.
+ * - Never uses unverified or standalone `email` as a fallback lookup key.
+ */
+export const ResolveMcpActorInputSchema = z
+  .object({
+    issuer: z.string().trim().url('Valid token issuer URL is required').max(500),
+    expectedIssuer: z.string().trim().url('Valid expected OIDC issuer URL is required').max(500),
+    sub: z.string().trim().min(1, 'Token sub claim is required').max(255),
+    email: z.string().trim().email('Valid email claim is required').max(255).optional(),
+    emailVerified: z.boolean().optional(),
+  })
+  .strict();
+export type ResolveMcpActorInput = z.infer<typeof ResolveMcpActorInputSchema>;
+
+/**
  * Input DTO for revoking a single opaque session token (e.g. during logout).
  */
 export const RevokeSessionInputSchema = z

@@ -41,6 +41,7 @@ import type {
   ConsumeOidcTransactionInput,
   VerifiedOidcIdentityInput,
   ResolveSessionInput,
+  ResolveMcpActorInput,
   RevokeSessionInput,
   BootstrapInitialAdminInput,
   UpdateUserGlobalRoleInput,
@@ -189,6 +190,11 @@ export interface ResolvedSessionActorResult {
   readonly session: UserSessionEntity;
 }
 
+export interface ResolvedMcpActorResult {
+  readonly actor: ActorContext;
+  readonly user: UserProfileEntity;
+}
+
 /**
  * Authentication, Session Lifecycle, Least-Privilege Provisioning, and Bootstrap Service Interface.
  */
@@ -212,6 +218,10 @@ export interface IAuthService {
     input: ResolveSessionInput,
     now?: Date,
   ): Promise<ResolvedSessionActorResult>;
+
+  resolveMcpTokenActor?(
+    input: ResolveMcpActorInput,
+  ): Promise<ResolvedMcpActorResult>;
 
   revokeSession(
     input: RevokeSessionInput,

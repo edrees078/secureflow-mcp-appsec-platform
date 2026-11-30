@@ -83,3 +83,6 @@ jobs:
 
       - name: Run Frontend Authentication & Config Tests
         run: pnpm run test:web
+
+      - name: Run MCP Server Foundation Tests
+        run: pnpm run test:mcp

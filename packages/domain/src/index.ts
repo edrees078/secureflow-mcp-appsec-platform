@@ -34,6 +34,7 @@ export type {
   ConsumedOidcTransactionResult,
   EstablishedSessionResult,
   ResolvedSessionActorResult,
+  ResolvedMcpActorResult,
   DomainServices,
   DomainServicesConfig,
   ListFindingsFilterInput,

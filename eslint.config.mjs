@@ -46,6 +46,11 @@ export default tseslint.config(
           partialMatch: false,
         },
         {
+          type: 'app:mcp-server:tests',
+          pattern: 'apps/mcp-server/tests/**',
+          partialMatch: false,
+        },
+        {
           type: 'app:mcp-server',
           pattern: 'apps/mcp-server/**',
           partialMatch: false,
@@ -88,7 +93,7 @@ export default tseslint.config(
             {
               from: { element: { type: 'app:web' } },
               disallow: [
-                { to: { element: { types: { anyOf: ['package:domain', 'package:domain:db', 'package:domain:testing', 'app:api', 'app:mcp-server'] } } } },
+                { to: { element: { types: { anyOf: ['package:domain', 'package:domain:db', 'package:domain:testing', 'app:api', 'app:api:tests', 'app:mcp-server', 'app:mcp-server:tests'] } } } },
                 { to: { module: { source: ['@secureflow/domain', '@secureflow/domain/**', '@secureflow/api', '@secureflow/api/**', '@secureflow/mcp-server', '@secureflow/mcp-server/**'] } } },
               ],
               message: 'Frontend apps/web cannot import server-only domain, db, or other applications ({{dependency.source}})',
@@ -98,7 +103,7 @@ export default tseslint.config(
             {
               from: { element: { type: 'app:api' } },
               disallow: [
-                { to: { element: { types: { anyOf: ['package:domain:db', 'package:domain:testing', 'app:api:tests', 'app:web', 'app:mcp-server'] } } } },
+                { to: { element: { types: { anyOf: ['package:domain:db', 'package:domain:testing', 'app:api:tests', 'app:web', 'app:mcp-server', 'app:mcp-server:tests'] } } } },
                 { to: { module: { source: ['@secureflow/domain/db*', '@secureflow/domain/testing', '@secureflow/domain/testing/**', '@secureflow/web*', '@secureflow/mcp-server*'] } } },
               ],
               message: 'apps/api cannot bypass domain service layer to import db directly, use domain testing helpers, import test helpers, or import other apps ({{dependency.source}})',
@@ -108,7 +113,7 @@ export default tseslint.config(
             {
               from: { element: { type: 'app:mcp-server' } },
               disallow: [
-                { to: { element: { types: { anyOf: ['package:domain:db', 'package:domain:testing', 'app:web', 'app:api', 'app:api:tests'] } } } },
+                { to: { element: { types: { anyOf: ['package:domain:db', 'package:domain:testing', 'app:web', 'app:api', 'app:api:tests', 'app:mcp-server:tests'] } } } },
                 { to: { module: { source: ['@secureflow/domain/db*', '@secureflow/domain/testing', '@secureflow/domain/testing/**', '@secureflow/web*', '@secureflow/api*'] } } },
               ],
               message: 'apps/mcp-server cannot bypass domain service layer to import db directly, use domain testing helpers, or import other apps ({{dependency.source}})',
@@ -118,7 +123,7 @@ export default tseslint.config(
             {
               from: { element: { types: { anyOf: ['package:domain', 'package:domain:db', 'package:domain:testing'] } } },
               disallow: [
-                { to: { element: { types: { anyOf: ['app:web', 'app:api', 'app:api:tests', 'app:mcp-server'] } } } },
+                { to: { element: { types: { anyOf: ['app:web', 'app:api', 'app:api:tests', 'app:mcp-server', 'app:mcp-server:tests'] } } } },
                 { to: { module: { source: ['@secureflow/web*', '@secureflow/api*', '@secureflow/mcp-server*'] } } },
               ],
               message: 'packages/domain cannot reverse-import applications ({{dependency.source}})',
@@ -128,7 +133,7 @@ export default tseslint.config(
             {
               from: { element: { type: 'package:schemas' } },
               disallow: [
-                { to: { element: { types: { anyOf: ['package:domain', 'package:domain:db', 'package:domain:testing', 'app:web', 'app:api', 'app:api:tests', 'app:mcp-server'] } } } },
+                { to: { element: { types: { anyOf: ['package:domain', 'package:domain:db', 'package:domain:testing', 'app:web', 'app:api', 'app:api:tests', 'app:mcp-server', 'app:mcp-server:tests'] } } } },
                 { to: { module: { source: ['@secureflow/domain*', '@secureflow/web*', '@secureflow/api*', '@secureflow/mcp-server*'] } } },
               ],
               message: 'packages/schemas cannot import domain or applications ({{dependency.source}})',
@@ -138,7 +143,7 @@ export default tseslint.config(
             {
               from: { element: { type: 'package:shared' } },
               disallow: [
-                { to: { element: { types: { anyOf: ['package:schemas', 'package:domain', 'package:domain:db', 'package:domain:testing', 'app:web', 'app:api', 'app:api:tests', 'app:mcp-server'] } } } },
+                { to: { element: { types: { anyOf: ['package:schemas', 'package:domain', 'package:domain:db', 'package:domain:testing', 'app:web', 'app:api', 'app:api:tests', 'app:mcp-server', 'app:mcp-server:tests'] } } } },
                 { to: { module: { source: ['@secureflow/schemas*', '@secureflow/domain*', '@secureflow/web*', '@secureflow/api*', '@secureflow/mcp-server*'] } } },
               ],
               message: 'packages/shared is a leaf utility package and cannot import other workspace packages ({{dependency.source}})',

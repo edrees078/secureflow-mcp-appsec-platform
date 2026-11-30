@@ -1055,4 +1055,144 @@ describe('Sub-Gate 4B.1 — AuthService, Session Lifecycle, Least-Privilege Prov
       }
     });
   });
+
+  describe('8. MCP Access-Token Identity Resolution (Phase 6 — P6-03)', () => {
+    const TRUSTED_ISSUER = 'http://127.0.0.1:8080/realms/secureflow';
+
+    it('resolves a registered active user by trusted issuer and immutable sub into an authoritative ActorContext without creating browser sessions', async () => {
+      usersById.set(ADMIN_ID, {
+        id: ADMIN_ID,
+        sub: 'kc-admin-1',
+        email: 'admin@example.com',
+        displayName: 'Admin',
+        globalRole: 'ADMIN',
+        isActive: true,
+        createdAt: BASE_NOW,
+        updatedAt: BASE_NOW,
+      });
+
+      const established = await authService.establishAuthenticatedSession(
+        {
+          sub: 'kc-mcp-analyst-sub',
+          email: 'mcp-analyst@example.com',
+          emailVerified: true,
+        },
+        BASE_NOW,
+      );
+
+      await authService.updateUserGlobalRole(
+        createTestAdminActor({ id: ADMIN_ID }),
+        established.user.id,
+        {
+          globalRole: 'ANALYST',
+          justification: 'Promote user for MCP identity resolution test',
+        },
+        BASE_NOW,
+      );
+      vi.mocked(mockUserRepo.findAuthoritativeUser).mockResolvedValueOnce({
+        id: established.user.id,
+        isActive: true,
+        globalRole: 'ANALYST',
+        memberships: [{ projectId: PROJECT_ID, role: 'ANALYST' }],
+      });
+
+      const resolved = await authService.resolveMcpTokenActor({
+        issuer: TRUSTED_ISSUER,
+        expectedIssuer: TRUSTED_ISSUER,
+        sub: 'kc-mcp-analyst-sub',
+        email: 'MCP-ANALYST@example.com',
+        emailVerified: true,
+      });
+
+      expect(resolved.user.id).toBe(established.user.id);
+      expect(resolved.actor.id).toBe(established.user.id);
+      expect(resolved.actor.globalRole).toBe('ANALYST');
+      expect(resolved.actor.isActive).toBe(true);
+      expect(resolved.actor.getRoleInProject(PROJECT_ID)).toBe('ANALYST');
+    });
+
+    it('NEGATIVE: rejects mismatched issuer, unknown sub (never falling back to email), unverified email, inconsistent email, and deactivated accounts', async () => {
+      usersById.set(ADMIN_ID, {
+        id: ADMIN_ID,
+        sub: 'kc-admin-1',
+        email: 'admin@example.com',
+        displayName: 'Admin',
+        globalRole: 'ADMIN',
+        isActive: true,
+        createdAt: BASE_NOW,
+        updatedAt: BASE_NOW,
+      });
+
+      const established = await authService.establishAuthenticatedSession(
+        {
+          sub: 'kc-mcp-dev-sub',
+          email: 'mcp-dev@example.com',
+          emailVerified: true,
+        },
+        BASE_NOW,
+      );
+
+      // 1. Mismatched issuer -> 401 UnauthorizedError
+      await expect(
+        authService.resolveMcpTokenActor({
+          issuer: 'http://evil-idp.example/realms/secureflow',
+          expectedIssuer: TRUSTED_ISSUER,
+          sub: 'kc-mcp-dev-sub',
+          email: 'mcp-dev@example.com',
+          emailVerified: true,
+        }),
+      ).rejects.toThrow(UnauthorizedError);
+
+      // 2. Unknown sub (even when email matches an existing user!) -> 401 UnauthorizedError
+      await expect(
+        authService.resolveMcpTokenActor({
+          issuer: TRUSTED_ISSUER,
+          expectedIssuer: TRUSTED_ISSUER,
+          sub: 'kc-unknown-sub-999',
+          email: 'mcp-dev@example.com',
+          emailVerified: true,
+        }),
+      ).rejects.toThrow(UnauthorizedError);
+
+      // 3. Unverified email -> 403 ForbiddenError
+      await expect(
+        authService.resolveMcpTokenActor({
+          issuer: TRUSTED_ISSUER,
+          expectedIssuer: TRUSTED_ISSUER,
+          sub: 'kc-mcp-dev-sub',
+          email: 'mcp-dev@example.com',
+          emailVerified: false,
+        }),
+      ).rejects.toThrow(ForbiddenError);
+
+      // 4. Inconsistent email for registered sub -> 403 ForbiddenError
+      await expect(
+        authService.resolveMcpTokenActor({
+          issuer: TRUSTED_ISSUER,
+          expectedIssuer: TRUSTED_ISSUER,
+          sub: 'kc-mcp-dev-sub',
+          email: 'spoofed-other@example.com',
+          emailVerified: true,
+        }),
+      ).rejects.toThrow(ForbiddenError);
+
+      // 5. Deactivated user -> 403 ForbiddenError
+      await authService.deactivateUser(
+        createTestAdminActor({ id: ADMIN_ID }),
+        established.user.id,
+        { justification: 'Deactivate user to verify MCP fail-closed behavior' },
+        BASE_NOW,
+      );
+
+      await expect(
+        authService.resolveMcpTokenActor({
+          issuer: TRUSTED_ISSUER,
+          expectedIssuer: TRUSTED_ISSUER,
+          sub: 'kc-mcp-dev-sub',
+          email: 'mcp-dev@example.com',
+          emailVerified: true,
+        }),
+      ).rejects.toThrow(ForbiddenError);
+    });
+  });
 });

@@ -27,6 +27,7 @@ export type {
   ConsumedOidcTransactionResult,
   EstablishedSessionResult,
   ResolvedSessionActorResult,
+  ResolvedMcpActorResult,
   ListFindingsFilterInput,
   ListProjectsFilterInput,
   ForceCloseFindingInput,
