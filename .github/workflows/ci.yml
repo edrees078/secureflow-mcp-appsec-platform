@@ -18,6 +18,8 @@ jobs:
     name: Build, Lint & Test
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    permissions:
+      contents: read
     env:
       DATABASE_URL: postgresql://ci_dummy_user:ci_dummy_pass@127.0.0.1:5432/ci_dummy_db?schema=public
 
@@ -86,3 +88,146 @@ jobs:
 
       - name: Run MCP Server Foundation Tests
         run: pnpm run test:mcp
+
+  live-integration:
+    name: Live Docker Smoke, PostgreSQL 17, Keycloak 26.8.2 & MCP Integration
+    needs: [ ci ]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          version: 9.15.4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: 'pnpm'
+
+      - name: Install dependencies (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate Ephemeral CI Infrastructure Credentials
+        run: |
+          PG_PASS="sfci_$(openssl rand -hex 24)"
+          KC_ADMIN_PASS="sfci_$(openssl rand -hex 24)"
+          BFF_SECRET="sfci_$(openssl rand -hex 24)"
+          KC_DEV_ADMIN_PASS="sfci_$(openssl rand -hex 24)"
+          KC_DEV_ANALYST_PASS="sfci_$(openssl rand -hex 24)"
+          KC_DEV_DEVELOPER_PASS="sfci_$(openssl rand -hex 24)"
+
+          echo "::add-mask::${PG_PASS}"
+          echo "::add-mask::${KC_ADMIN_PASS}"
+          echo "::add-mask::${BFF_SECRET}"
+          echo "::add-mask::${KC_DEV_ADMIN_PASS}"
+          echo "::add-mask::${KC_DEV_ANALYST_PASS}"
+          echo "::add-mask::${KC_DEV_DEVELOPER_PASS}"
+
+          {
+            echo "POSTGRES_USER=secureflow"
+            echo "POSTGRES_PASSWORD=${PG_PASS}"
+            echo "POSTGRES_DB=secureflow_dev"
+            echo "POSTGRES_PORT=5433"
+            echo "DATABASE_URL=postgresql://secureflow:${PG_PASS}@127.0.0.1:5433/secureflow_dev?schema=public"
+            echo "TEST_DATABASE_URL=postgresql://secureflow:${PG_PASS}@127.0.0.1:5433/secureflow_test?schema=public"
+            echo "KEYCLOAK_PORT=8080"
+            echo "KEYCLOAK_ADMIN_USER=ci_kc_admin"
+            echo "KEYCLOAK_ADMIN_PASSWORD=${KC_ADMIN_PASS}"
+            echo "OIDC_ISSUER_URL=http://127.0.0.1:8080/realms/secureflow"
+            echo "OIDC_CLIENT_ID=secureflow-bff"
+            echo "OIDC_CLIENT_SECRET=${BFF_SECRET}"
+            echo "OIDC_REDIRECT_URI=http://127.0.0.1:3000/api/v1/auth/callback"
+            echo "OIDC_ALLOWED_REDIRECT_URIS=http://127.0.0.1:3000/api/v1/auth/callback,http://localhost:3000/api/v1/auth/callback"
+            echo "OIDC_POST_LOGOUT_REDIRECT_URI=http://127.0.0.1:5173/login"
+            echo "OIDC_ALLOWED_POST_LOGOUT_REDIRECT_URIS=http://127.0.0.1:5173/login,http://localhost:5173/login"
+            echo "OIDC_ALLOW_INSECURE_HTTP=true"
+            echo "AUTH_ENABLED=true"
+            echo "CORS_ORIGIN=http://127.0.0.1:5173"
+            echo "KEYCLOAK_DEV_ADMIN_PASSWORD=${KC_DEV_ADMIN_PASS}"
+            echo "KEYCLOAK_DEV_ANALYST_PASSWORD=${KC_DEV_ANALYST_PASS}"
+            echo "KEYCLOAK_DEV_DEVELOPER_PASSWORD=${KC_DEV_DEVELOPER_PASS}"
+            echo "MCP_HOST=127.0.0.1"
+            echo "MCP_PORT=3001"
+            echo "MCP_RESOURCE_URL=http://127.0.0.1:3001/mcp"
+            echo "MCP_EXPECTED_AUDIENCES=http://127.0.0.1:3001/mcp"
+            echo "MCP_ALLOWED_CLIENT_IDS=secureflow-mcp-client"
+            echo "MCP_REQUIRED_SCOPES=mcp:tools:read"
+          } >> "${GITHUB_ENV}"
+
+      - name: Build Workspace Artifacts
+        run: pnpm run build
+
+      - name: Start Isolated Docker Compose Infrastructure (PostgreSQL 17 & Keycloak 26.8.2)
+        run: |
+          docker compose up -d
+
+          DEADLINE=$((SECONDS + 120))
+          READY="false"
+          while [ "${SECONDS}" -lt "${DEADLINE}" ]; do
+            PG_HEALTH="$(docker inspect --format '{{.State.Health.Status}}' secureflow-postgres 2>/dev/null || echo 'starting')"
+            KC_HEALTH="$(docker inspect --format '{{.State.Health.Status}}' secureflow-keycloak 2>/dev/null || echo 'starting')"
+            if [ "${PG_HEALTH}" = "healthy" ] && [ "${KC_HEALTH}" = "healthy" ]; then
+              if curl -fsS --max-time 3 "http://127.0.0.1:8080/realms/secureflow/.well-known/openid-configuration" >/dev/null 2>&1; then
+                READY="true"
+                break
+              fi
+            fi
+            sleep 2
+          done
+
+          docker compose ps
+          if [ "${READY}" != "true" ]; then
+            echo "ERROR: Docker infrastructure failed bounded readiness check within 120s."
+            docker compose logs --tail=80 postgres keycloak || true
+            exit 1
+          fi
+
+      - name: Apply Prisma ORM 7 Migrations (secureflow_dev & secureflow_test)
+        run: |
+          pnpm --filter @secureflow/domain exec prisma migrate deploy
+          DATABASE_URL="${TEST_DATABASE_URL}" pnpm --filter @secureflow/domain exec prisma migrate deploy
+
+      - name: Seed Deterministic Base Test Fixtures (secureflow_test)
+        run: pnpm run db:seed:test
+
+      - name: Run Live Docker Infrastructure & Service Runtime Smoke Test
+        run: pnpm run smoke:docker
+
+      - name: Run Domain PostgreSQL 17 Integration Suites
+        run: |
+          pnpm run db:test:integrity
+          pnpm run db:test:repositories
+          pnpm run db:test:authorization
+          pnpm run db:test:concurrency
+          pnpm run db:test:findings
+          pnpm run db:test:tasks
+          pnpm run db:test:closure
+          pnpm run db:test:acceptance
+          pnpm run db:test:auth
+
+      - name: Run Express API PostgreSQL 17 Integration Suites
+        run: pnpm run db:test:api
+
+      - name: Run Live Keycloak 26.8.2 BFF Authentication & Authorization Suite
+        run: pnpm run db:test:keycloak
+
+      - name: Run Live Keycloak 26.8.2 & PostgreSQL 17 MCP Integration Suite
+        run: pnpm run db:test:mcp
+
+      - name: Tear Down CI-Owned Docker Infrastructure
+        if: always()
+        run: |
+          if [ "${GITHUB_ACTIONS:-false}" = "true" ]; then
+            docker compose down -v --remove-orphans
+          fi
