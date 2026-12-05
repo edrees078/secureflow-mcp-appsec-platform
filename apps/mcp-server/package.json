@@ -13,7 +13,7 @@
     "@secureflow/schemas": "workspace:*",
     "@secureflow/shared": "workspace:*",
     "cors": "2.8.6",
-    "dotenv": "16.4.7",
+    "dotenv": "18.0.10",
     "express": "5.3.0",
     "helmet": "8.3.0",
     "jose": "6.2.17",
