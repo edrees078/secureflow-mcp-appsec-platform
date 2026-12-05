@@ -42,6 +42,8 @@ services:
     volumes:
       # Named persistent volume
       - postgres_data:/var/lib/postgresql/data
+      # First-time cluster init (creates keycloak & secureflow_test DBs only on empty volume)
+      - ./infra/postgres/init-databases.sql:/docker-entrypoint-initdb.d/01-init-databases.sql:ro
     healthcheck:
       # Authenticated PostgreSQL readiness probe
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB} -h 127.0.0.1"]

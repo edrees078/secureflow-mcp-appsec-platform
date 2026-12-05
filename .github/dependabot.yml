@@ -1,0 +1,91 @@
+# ==============================================================================
+# SecureFlow — Dependabot Configuration (Phase 7 — P7-03)
+# ==============================================================================
+# Scope:
+#   1. npm ecosystem at "/" — natively covers the pnpm monorepo defined in
+#      pnpm-workspace.yaml (root, apps/*, packages/*) and single pnpm-lock.yaml
+#      without overlapping per-package duplicate PRs.
+#   2. github-actions ecosystem at "/" — updates SHA-pinned workflow actions
+#      and their trailing semantic version comments in .github/workflows/*.yml.
+#
+# Security Policy:
+#   - Grouping applies strictly to routine `version-updates` (minor/patch) so
+#     Dependabot security updates remain individual, un-obscured advisory PRs.
+#   - Major bumps on `@types/node` are ignored to preserve the repository's
+#     Node.js 24 LTS engine constraint (`>=24.0.0 <25.0.0`).
+#   - No automatic merge is configured; all PRs require CI verification & review.
+# ==============================================================================
+
+version: 2
+
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 10
+    commit-message:
+      prefix: "chore(deps)"
+      include: "scope"
+    groups:
+      mcp-sdk:
+        applies-to: version-updates
+        patterns:
+          - "@modelcontextprotocol/*"
+        update-types:
+          - "minor"
+          - "patch"
+      prisma-orm:
+        applies-to: version-updates
+        patterns:
+          - "prisma"
+          - "@prisma/*"
+        update-types:
+          - "minor"
+          - "patch"
+      react-web:
+        applies-to: version-updates
+        patterns:
+          - "react"
+          - "react-dom"
+          - "react-router*"
+          - "@types/react*"
+          - "vite"
+          - "@vitejs/*"
+          - "@testing-library/*"
+        update-types:
+          - "minor"
+          - "patch"
+      dev-tooling:
+        applies-to: version-updates
+        dependency-type: "development"
+        exclude-patterns:
+          - "@modelcontextprotocol/*"
+          - "prisma"
+          - "@prisma/*"
+          - "@types/react*"
+          - "vite"
+          - "@vitejs/*"
+          - "@testing-library/*"
+        update-types:
+          - "minor"
+          - "patch"
+    ignore:
+      # Preserve Node.js 24 LTS (`>=24.0.0 <25.0.0`) type definitions constraint
+      - dependency-name: "@types/node"
+        update-types:
+          - "version-update:semver-major"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "ci(actions)"
