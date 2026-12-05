@@ -1,8 +1,9 @@
 /**
  * SecureFlow — Idempotent Test Database Base Fixture Bootstrap (`secureflow_test`)
  *
- * Ensures the 5 deterministic synthetic user records referenced by `@secureflow/api`
- * and `@secureflow/mcp-server` integration suites exist in `secureflow_test`.
+ * Ensures the 5 deterministic synthetic user records and 1 baseline fixture project
+ * referenced by `@secureflow/api` and `@secureflow/mcp-server` integration suites
+ * exist in `secureflow_test`.
  *
  * Safety Guarantees:
  * 1. Strictly gated by `validateTestDatabaseUrl(process.env.TEST_DATABASE_URL)` and
@@ -110,7 +111,7 @@ async function main(): Promise<void> {
       );
     }
 
-    let insertedCount = 0;
+    let insertedUsers = 0;
     for (const u of DETERMINISTIC_TEST_USERS) {
       const res = await client.query(
         `INSERT INTO public.users (id, sub, email, display_name, global_role, is_active, created_at, updated_at)
@@ -118,11 +119,29 @@ async function main(): Promise<void> {
          ON CONFLICT (id) DO NOTHING;`,
         [u.id, u.sub, u.email, u.displayName, u.globalRole],
       );
-      insertedCount += res.rowCount ?? 0;
+      insertedUsers += res.rowCount ?? 0;
     }
 
+    // Ensure at least 1 pre-existing baseline fixture project exists for
+    // cleanup-regression.integration.test.ts Test 5 (unregistered fixture protection check).
+    const projectRes = await client.query(
+      `INSERT INTO public.projects (id, name, slug, description, is_active, created_by_id, created_at, updated_at)
+       VALUES (
+         '2fab5085-ee3d-422d-af66-a03b857632fb'::uuid,
+         'Baseline Fixture Project',
+         'baseline-fixture-project',
+         'Deterministic baseline fixture project for unregistered cleanup-refusal verification',
+         true,
+         '59c69e57-4a9f-42fd-8e6b-40a357ca9cb5'::uuid,
+         NOW(),
+         NOW()
+       )
+       ON CONFLICT (id) DO NOTHING;`,
+    );
+    const insertedProjects = projectRes.rowCount ?? 0;
+
     console.log(
-      `=== SecureFlow Test Fixture Bootstrap (secureflow_test): verified ${DETERMINISTIC_TEST_USERS.length} base users (${insertedCount} newly inserted, ${DETERMINISTIC_TEST_USERS.length - insertedCount} already present) ===`,
+      `=== SecureFlow Test Fixture Bootstrap (secureflow_test): verified ${DETERMINISTIC_TEST_USERS.length} base users (${insertedUsers} newly inserted) and 1 baseline project (${insertedProjects} newly inserted) ===`,
     );
   } finally {
     await client.close();
