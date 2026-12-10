@@ -121,8 +121,8 @@ importers:
         specifier: 8.3.0
         version: 8.3.0
       jose:
-        specifier: 6.2.17
-        version: 6.2.17
+        specifier: 6.3.0
+        version: 6.3.0
       pino:
         specifier: 10.4.0
         version: 10.4.0
@@ -1956,6 +1956,9 @@ packages:
   jose@6.2.17:
     resolution: {integrity: sha512-wOuK9V1yujQFH5S0ZWmLcDZN7+IKh9bUCC2ZPCf2HDlol3WWHy+PPyNjEI75FXRLMp3vDKQcupP59xhVU95hcg==}
 
+  jose@6.3.0:
+    resolution: {integrity: sha512-LlJZRLi7aBKfJWPFaikQ28HrxWWDU6a0j6zW0L/N+4rpZ5zdTWuf6QlBwGlsJufZuh/rajqt1Hx4JIZ6LaSqFg==}
+
   joycon@3.1.1:
     resolution: {integrity: sha512-34wB/Y7MW7bzjKRjUKTa46I2Z7eV62Rkhva+KkopW7Qvv/OSWBqvkSY7vusOPrNuZcUG3tApvdVgNB8POj3SPw==}
     engines: {node: '>=10'}
@@ -3085,7 +3088,7 @@ snapshots:
       cross-spawn: 7.1.2
       eventsource: 3.0.7
       eventsource-parser: 3.1.1
-      jose: 6.2.17
+      jose: 6.3.0
       pkce-challenge: 5.0.1
       zod: 4.6.7
 
@@ -4520,6 +4523,8 @@ snapshots:
   jiti@2.7.0: {}
 
   jose@6.2.17: {}
+
+  jose@6.3.0: {}
 
   joycon@3.1.1: {}
 
