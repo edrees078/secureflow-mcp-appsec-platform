@@ -7,6 +7,10 @@ import type { AuthRuntimeConfig } from '../../config/auth.js';
 import type { OidcAuthFlowCoordinator } from '../../auth/oidc-flow.js';
 import { logger } from '../../logger/logger.js';
 import {
+  createAuthRateLimiter,
+  type ApiRateLimitPolicyConfig,
+} from '../../middleware/rate-limit.js';
+import {
   serializeOidcTxnCookie,
   serializeSessionCookie,
   clearOidcTxnCookie,
@@ -121,9 +125,9 @@ export interface AuthRouterOptions {
   readonly authConfig: AuthRuntimeConfig;
   readonly sessionAuthMiddleware: RequestHandler;
   readonly csrfMiddleware: RequestHandler;
-  readonly authRateLimiter: RequestHandler;
   readonly unauthenticatedRateLimiter: RequestHandler;
   readonly authenticatedRateLimiter: RequestHandler;
+  readonly authRateLimit?: ApiRateLimitPolicyConfig | undefined;
   readonly bodyParsers?: readonly RequestHandler[];
 }
 
@@ -150,11 +154,13 @@ export function createAuthRouter(options: AuthRouterOptions): ExpressRouter {
     authConfig,
     sessionAuthMiddleware,
     csrfMiddleware,
-    authRateLimiter,
     unauthenticatedRateLimiter,
     authenticatedRateLimiter,
+    authRateLimit,
     bodyParsers = [],
   } = options;
+
+  const authRateLimiter = createAuthRateLimiter(authRateLimit);
 
   router.use((_req: Request, res: Response, next: NextFunction): void => {
     res.setHeader('Cache-Control', 'no-store');

@@ -259,24 +259,68 @@ function parsePositiveIntEnv(rawValue: string | undefined, fallback: number): nu
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 
+const SHARED_BASE_RATE_LIMIT_OPTIONS = {
+  standardHeaders: 'draft-8' as const,
+  legacyHeaders: false,
+  passOnStoreError: false,
+  handler: sendRateLimitExceededResponse,
+  validate: {
+    xForwardedForHeader: false,
+    forwardedHeader: false,
+  },
+};
+
+function createManagedStore(
+  prefix: string,
+  policy?: ApiRateLimitPolicyConfig,
+  managedStores?: BoundedMemoryRateLimitStore[],
+): Store {
+  if (policy?.store) {
+    return policy.store;
+  }
+  const store = new BoundedMemoryRateLimitStore({
+    maxEntries: policy?.maxEntries ?? DEFAULT_RATE_LIMIT_MAX_ENTRIES,
+    prefix,
+  });
+  managedStores?.push(store);
+  return store;
+}
+
+/**
+ * Constructs a standalone network-keyed rate limiter for public BFF authentication endpoints
+ * (`/login`, `/callback`) so route modules encapsulate `express-rate-limit` enforcement directly.
+ */
+export function createAuthRateLimiter(
+  policy?: ApiRateLimitPolicyConfig,
+  options?: {
+    readonly skipPreflight?: boolean;
+    readonly managedStores?: BoundedMemoryRateLimitStore[];
+  },
+): RateLimitRequestHandler {
+  const skipPreflight = options?.skipPreflight ?? true;
+  const authWindowMs =
+    policy?.windowMs ??
+    parsePositiveIntEnv(process.env['RATE_LIMIT_AUTH_WINDOW_MS'], DEFAULT_AUTH_WINDOW_MS);
+  const authLimit =
+    policy?.limit ??
+    parsePositiveIntEnv(process.env['RATE_LIMIT_AUTH_MAX'], DEFAULT_AUTH_MAX);
+
+  return rateLimit({
+    ...SHARED_BASE_RATE_LIMIT_OPTIONS,
+    skip: (req: Request): boolean => skipPreflight && req.method === 'OPTIONS',
+    identifier: 'api-auth',
+    windowMs: authWindowMs,
+    limit: authLimit,
+    keyGenerator: (req: Request) => `auth:${resolveNormalizedNetworkIpKey(req)}`,
+    store: createManagedStore('auth:', policy, options?.managedStores),
+  });
+}
+
 export function createApiRateLimiters(options?: ApiRateLimitOptions): ApiRateLimiters {
   const managedStores: BoundedMemoryRateLimitStore[] = [];
   const skipPreflight = options?.skipPreflight ?? true;
-
-  const makeStore = (
-    prefix: string,
-    policy?: ApiRateLimitPolicyConfig,
-  ): Store => {
-    if (policy?.store) {
-      return policy.store;
-    }
-    const store = new BoundedMemoryRateLimitStore({
-      maxEntries: policy?.maxEntries ?? DEFAULT_RATE_LIMIT_MAX_ENTRIES,
-      prefix,
-    });
-    managedStores.push(store);
-    return store;
-  };
+  const makeStore = (prefix: string, policy?: ApiRateLimitPolicyConfig): Store =>
+    createManagedStore(prefix, policy, managedStores);
 
   const skipOptionsRequests = (req: Request): boolean => skipPreflight && req.method === 'OPTIONS';
 
@@ -287,28 +331,14 @@ export function createApiRateLimiters(options?: ApiRateLimitOptions): ApiRateLim
     options?.health?.limit ??
     parsePositiveIntEnv(process.env['RATE_LIMIT_HEALTH_MAX'], DEFAULT_HEALTH_MAX);
 
-  const authWindowMs =
-    options?.auth?.windowMs ??
-    parsePositiveIntEnv(process.env['RATE_LIMIT_AUTH_WINDOW_MS'], DEFAULT_AUTH_WINDOW_MS);
-  const authLimit =
-    options?.auth?.limit ??
-    parsePositiveIntEnv(process.env['RATE_LIMIT_AUTH_MAX'], DEFAULT_AUTH_MAX);
-
   const apiWindowMs =
     parsePositiveIntEnv(process.env['RATE_LIMIT_API_WINDOW_MS'], DEFAULT_API_WINDOW_MS);
   const apiLimit =
     parsePositiveIntEnv(process.env['RATE_LIMIT_API_MAX'], DEFAULT_API_MAX);
 
   const baseRateLimitOptions = {
-    standardHeaders: 'draft-8' as const,
-    legacyHeaders: false,
-    passOnStoreError: false,
+    ...SHARED_BASE_RATE_LIMIT_OPTIONS,
     skip: skipOptionsRequests,
-    handler: sendRateLimitExceededResponse,
-    validate: {
-      xForwardedForHeader: false,
-      forwardedHeader: false,
-    },
   };
 
   const healthRateLimiter = rateLimit({
@@ -320,13 +350,9 @@ export function createApiRateLimiters(options?: ApiRateLimitOptions): ApiRateLim
     store: makeStore('health:', options?.health),
   });
 
-  const authRateLimiter = rateLimit({
-    ...baseRateLimitOptions,
-    identifier: 'api-auth',
-    windowMs: authWindowMs,
-    limit: authLimit,
-    keyGenerator: (req: Request) => `auth:${resolveNormalizedNetworkIpKey(req)}`,
-    store: makeStore('auth:', options?.auth),
+  const authRateLimiter = createAuthRateLimiter(options?.auth, {
+    skipPreflight,
+    managedStores,
   });
 
   const unauthenticatedApiRateLimiter = rateLimit({

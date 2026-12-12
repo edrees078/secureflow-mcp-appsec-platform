@@ -98,9 +98,9 @@ export function createApp(
       sessionAuthMiddleware: sessionAuth,
       csrfMiddleware: csrf,
       bodyParsers: [jsonParser, urlencodedParser],
-      authRateLimiter: rateLimiters.authRateLimiter,
       unauthenticatedRateLimiter: rateLimiters.unauthenticatedApiRateLimiter,
       authenticatedRateLimiter: rateLimiters.authenticatedApiRateLimiter,
+      authRateLimit: rateLimitOptions?.auth,
     });
     app.use('/api/v1/auth', authRouter);
 
