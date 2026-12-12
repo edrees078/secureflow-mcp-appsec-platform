@@ -67,6 +67,8 @@ export {
 export {
   McpJwtTokenVerifier,
   createMcpBearerAuthMiddleware,
+  stripTrailingSlashes,
+  normalizeUrlComparisonKey,
   ALLOWED_MCP_JWS_ALGORITHMS,
   type VerifiedMcpTokenClaims,
   type McpAuthenticatedExtra,
@@ -83,6 +85,18 @@ export {
   type McpAppInstance,
   type McpAuthenticatedSessionContext,
 } from './app.js';
+
+export {
+  BoundedMcpMemoryRateLimitStore,
+  createMcpRateLimiters,
+  resolveMcpNormalizedNetworkIpKey,
+  resolveMcpAuthenticatedPrincipalKey,
+  DEFAULT_MCP_RATE_LIMIT_MAX_ENTRIES,
+  type BoundedMcpMemoryRateLimitStoreOptions,
+  type McpRateLimitPolicyConfig,
+  type McpRateLimitOptions,
+  type McpRateLimiters,
+} from './middleware/rate-limit.js';
 
 export {
   startMcpServer,

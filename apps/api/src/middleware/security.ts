@@ -8,28 +8,36 @@ export function createSecurityMiddleware(
 ): RequestHandler[] {
   const isProduction = env.NODE_ENV === 'production';
 
-  const helmetOptions = isProduction
-    ? {
-        frameguard: {
-          action: 'sameorigin' as const,
-        },
-        xContentTypeOptions: true,
-        hsts: {
+  const cspDirectives: Record<string, readonly string[]> = {
+    defaultSrc: ["'none'"],
+    baseUri: ["'none'"],
+    formAction: ["'none'"],
+    frameAncestors: ["'none'"],
+    objectSrc: ["'none'"],
+    scriptSrc: ["'none'"],
+    styleSrc: ["'none'"],
+  };
+  if (isProduction) {
+    cspDirectives['upgradeInsecureRequests'] = [];
+  }
+
+  const helmetMiddleware = helmet({
+    contentSecurityPolicy: {
+      useDefaults: false,
+      directives: cspDirectives,
+    },
+    frameguard: {
+      action: 'sameorigin' as const,
+    },
+    xContentTypeOptions: true,
+    hsts: isProduction
+      ? {
           maxAge: 31536000,
           includeSubDomains: true,
           preload: true,
-        },
-      }
-    : {
-        contentSecurityPolicy: false,
-        hsts: false,
-        frameguard: {
-          action: 'sameorigin' as const,
-        },
-        xContentTypeOptions: true,
-      };
-
-  const helmetMiddleware = helmet(helmetOptions);
+        }
+      : false,
+  });
 
   const corsMiddleware = cors({
     origin(requestOrigin, callback) {
@@ -53,7 +61,7 @@ export function createSecurityMiddleware(
     credentials: true,
     methods: ['GET', 'HEAD', 'PUT', 'PATCH', 'POST', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-Id', 'X-CSRF-Token'],
-    exposedHeaders: ['X-Request-Id'],
+    exposedHeaders: ['X-Request-Id', 'RateLimit', 'RateLimit-Policy', 'Retry-After'],
   });
 
   return [helmetMiddleware, corsMiddleware];

@@ -26,9 +26,11 @@ import {
   loadMcpConfig,
   McpDaemon,
   McpJwtTokenVerifier,
+  normalizeUrlComparisonKey,
   redactSensitiveStringPatterns,
   sanitizeMcpLogValue,
   startMcpServer,
+  stripTrailingSlashes,
   type McpAuthenticatedSessionContext,
   type McpRuntimeConfig,
 } from '../../src/index.js';
@@ -864,6 +866,31 @@ describe('Phase 6 (P6-01 to P6-03) — MCP Transport Foundation, RFC 9728 PRM & 
       // Verify McpDaemon domain error propagation
       const daemon = new McpDaemon();
       await expect(daemon.handleGetFinding(sampleActor, 'invalid-uuid')).rejects.toThrow();
+    });
+
+    it('normalizes token resource comparison keys and strips repeated trailing slashes in linear time (CodeQL #1)', () => {
+      expect(normalizeUrlComparisonKey('http://127.0.0.1:3001/mcp/')).toBe('http://127.0.0.1:3001/mcp');
+      expect(normalizeUrlComparisonKey('http://127.0.0.1:3001/mcp')).toBe('http://127.0.0.1:3001/mcp');
+      expect(normalizeUrlComparisonKey('http://127.0.0.1:3001/')).toBe('http://127.0.0.1:3001/');
+      expect(normalizeUrlComparisonKey('https://mcp.secureflow.example/tenant/café///')).toBe(
+        'https://mcp.secureflow.example/tenant/caf%C3%A9//',
+      );
+      expect(stripTrailingSlashes('https://mcp.secureflow.example/tenant/café///')).toBe(
+        'https://mcp.secureflow.example/tenant/café',
+      );
+      expect(normalizeUrlComparisonKey('  not-a-url/café///  ')).toBe('not-a-url/café');
+      expect(normalizeUrlComparisonKey('   ')).toBe('');
+      expect(normalizeUrlComparisonKey('')).toBe('');
+      expect(normalizeUrlComparisonKey('  not-a-url///  ')).toBe('not-a-url');
+      expect(stripTrailingSlashes('///')).toBe('');
+
+      const adversarialUrlInput = `not-a-valid-url${'/'.repeat(50_000)}`;
+      const startedAt = performance.now();
+      const normalized = normalizeUrlComparisonKey(adversarialUrlInput);
+      const elapsedMs = performance.now() - startedAt;
+
+      expect(normalized).toBe('not-a-valid-url');
+      expect(elapsedMs).toBeLessThan(1000);
     });
   });
 });

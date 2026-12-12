@@ -9,12 +9,32 @@ import { SecureFlowError } from '@secureflow/shared';
  * - Defaults to 'project' if the resulting slug would be empty.
  */
 export function generateProjectSlug(name: string): string {
-  const sanitized = name
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-  return (sanitized || 'project').slice(0, 100);
+  const lower = name.toLowerCase();
+  const len = lower.length;
+  let result = '';
+  let pendingHyphen = false;
+
+  for (let i = 0; i < len; i += 1) {
+    const code = lower.charCodeAt(i);
+    const isAsciiAlphaNum =
+      (code >= 97 && code <= 122) || // a-z
+      (code >= 48 && code <= 57); // 0-9
+
+    if (isAsciiAlphaNum) {
+      if (pendingHyphen && result.length > 0) {
+        result += '-';
+      }
+      result += lower[i];
+      pendingHyphen = false;
+      if (result.length >= 100) {
+        return result.slice(0, 100);
+      }
+    } else {
+      pendingHyphen = true;
+    }
+  }
+
+  return result.length > 0 ? result : 'project';
 }
 
 /**

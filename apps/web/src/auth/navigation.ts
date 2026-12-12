@@ -115,8 +115,19 @@ export function buildBffLoginUrl(returnTo?: string | null): string {
 }
 
 /**
+ * Strips trailing ASCII forward slashes in linear O(n) time without polynomial regex backtracking.
+ */
+export function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
+  return end === value.length ? value : value.slice(0, end);
+}
+
+/**
  * Computes the expected post-logout redirect URL on the current frontend origin.
  */
 export function buildPostLogoutRedirectUri(origin: string): string {
-  return `${origin.replace(/\/+$/, '')}/login`;
+  return `${stripTrailingSlashes(origin)}/login`;
 }

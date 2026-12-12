@@ -21,6 +21,22 @@ const FORBIDDEN_PRODUCTION_DB_MARKERS = [
   ':5433/',
 ];
 
+const optionalStrictPositiveInt = (minValue: number, maxValue: number) =>
+  z.preprocess(
+    (val) => {
+      if (val === undefined || val === null) return undefined;
+      if (typeof val === 'string') {
+        const trimmed = val.trim();
+        return trimmed.length === 0 ? undefined : trimmed;
+      }
+      return val;
+    },
+    z
+      .union([z.number().int(), z.string().regex(/^\d+$/, 'Must be a positive base-10 integer').transform((v) => Number(v))])
+      .pipe(z.number().int().min(minValue).max(maxValue))
+      .optional(),
+  );
+
 export const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -54,6 +70,12 @@ export const envSchema = z
     OIDC_TXN_TTL_SECONDS: z.string().trim().optional(),
     SESSION_COOKIE_SECURE: z.enum(['true', 'false']).optional(),
     BOOTSTRAP_ADMIN_OIDC_SUB: z.string().trim().optional(),
+    RATE_LIMIT_HEALTH_WINDOW_MS: optionalStrictPositiveInt(100, 86_400_000),
+    RATE_LIMIT_HEALTH_MAX: optionalStrictPositiveInt(1, 100_000),
+    RATE_LIMIT_AUTH_WINDOW_MS: optionalStrictPositiveInt(100, 86_400_000),
+    RATE_LIMIT_AUTH_MAX: optionalStrictPositiveInt(1, 100_000),
+    RATE_LIMIT_API_WINDOW_MS: optionalStrictPositiveInt(100, 86_400_000),
+    RATE_LIMIT_API_MAX: optionalStrictPositiveInt(1, 100_000),
   })
   .superRefine((data, ctx) => {
     if (data.NODE_ENV === 'production') {

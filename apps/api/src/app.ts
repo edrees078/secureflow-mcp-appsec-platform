@@ -3,6 +3,7 @@ import type { Express } from 'express';
 import type { DomainServices } from '@secureflow/domain';
 import { requestIdMiddleware } from './middleware/request-id.js';
 import { createSecurityMiddleware } from './middleware/security.js';
+import { createApiRateLimiters, type ApiRateLimitOptions } from './middleware/rate-limit.js';
 import { httpLoggerMiddleware } from './middleware/http-logger.js';
 import { notFoundMiddleware } from './middleware/not-found.js';
 import { errorHandlerMiddleware } from './middleware/error-handler.js';
@@ -16,6 +17,7 @@ import { healthRouter, createApiRouter, createAuthRouter } from './routes/index.
 export interface CreateAppOptions {
   readonly authConfig?: AuthRuntimeConfig | undefined;
   readonly oidcClient?: IOidcClient | undefined;
+  readonly rateLimit?: ApiRateLimitOptions | undefined;
 }
 
 /**
@@ -46,6 +48,10 @@ export function createApp(
       : (options as AuthRuntimeConfig | undefined);
   const explicitOidcClient =
     options && 'oidcClient' in options ? options.oidcClient : undefined;
+  const rateLimitOptions =
+    options && 'rateLimit' in options ? options.rateLimit : undefined;
+
+  const rateLimiters = createApiRateLimiters(rateLimitOptions);
 
   // 1. Request ID correlation
   app.use(requestIdMiddleware);
@@ -62,8 +68,8 @@ export function createApp(
   const jsonParser = express.json({ limit: '1mb' });
   const urlencodedParser = express.urlencoded({ extended: true, limit: '1mb' });
 
-  // 4. Public Health routes (unauthenticated)
-  app.use('/health', jsonParser, urlencodedParser, healthRouter);
+  // 4. Public Health routes (unauthenticated, network rate-limited)
+  app.use('/health', rateLimiters.healthRateLimiter, jsonParser, urlencodedParser, healthRouter);
 
   // 5. Authentication & Operational API v1 routes
   const authService = services?.authService;
@@ -84,7 +90,7 @@ export function createApp(
       allowedOrigins: authConfig.allowedOrigins,
     });
 
-    // Mount BFF auth routes under /api/v1/auth (POST /logout runs bodyParsers only after sessionAuth & csrf)
+    // Mount BFF auth routes under /api/v1/auth with route-tier rate limiting
     const authRouter = createAuthRouter({
       authService,
       flowCoordinator,
@@ -92,18 +98,30 @@ export function createApp(
       sessionAuthMiddleware: sessionAuth,
       csrfMiddleware: csrf,
       bodyParsers: [jsonParser, urlencodedParser],
+      unauthenticatedRateLimiter: rateLimiters.unauthenticatedApiRateLimiter,
+      authenticatedRateLimiter: rateLimiters.authenticatedApiRateLimiter,
+      authRateLimit: rateLimitOptions?.auth,
     });
     app.use('/api/v1/auth', authRouter);
 
-    // Mount protected operational REST endpoints behind sessionAuth and CSRF guards
+    // Mount protected operational REST endpoints behind network + session + principal rate-limit + CSRF guards
     const apiRouter = createApiRouter(services);
-    app.use('/api/v1', sessionAuth, csrf, jsonParser, urlencodedParser, apiRouter);
+    app.use(
+      '/api/v1',
+      rateLimiters.unauthenticatedApiRateLimiter,
+      sessionAuth,
+      rateLimiters.authenticatedApiRateLimiter,
+      csrf,
+      jsonParser,
+      urlencodedParser,
+      apiRouter,
+    );
   } else if (services) {
     // Fail-closed requireAuth boundary (AUTH_ENABLED=false)
     const apiRouter = createApiRouter(services);
-    app.use('/api/v1', requireAuth, jsonParser, urlencodedParser, apiRouter);
+    app.use('/api/v1', rateLimiters.unauthenticatedApiRateLimiter, requireAuth, jsonParser, urlencodedParser, apiRouter);
   } else {
-    app.use('/api/v1', requireAuth);
+    app.use('/api/v1', rateLimiters.unauthenticatedApiRateLimiter, requireAuth);
   }
 
   // 6. 404 handler
