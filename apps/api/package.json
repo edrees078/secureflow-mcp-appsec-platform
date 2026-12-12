@@ -12,6 +12,7 @@
     "cors": "2.8.6",
     "dotenv": "16.4.7",
     "express": "5.3.0",
+    "express-rate-limit": "8.7.6",
     "helmet": "8.3.0",
     "openid-client": "6.8.9",
     "pino": "10.4.0",

@@ -121,6 +121,9 @@ export interface AuthRouterOptions {
   readonly authConfig: AuthRuntimeConfig;
   readonly sessionAuthMiddleware: RequestHandler;
   readonly csrfMiddleware: RequestHandler;
+  readonly authRateLimiter: RequestHandler;
+  readonly unauthenticatedRateLimiter: RequestHandler;
+  readonly authenticatedRateLimiter: RequestHandler;
   readonly bodyParsers?: readonly RequestHandler[];
 }
 
@@ -147,6 +150,9 @@ export function createAuthRouter(options: AuthRouterOptions): ExpressRouter {
     authConfig,
     sessionAuthMiddleware,
     csrfMiddleware,
+    authRateLimiter,
+    unauthenticatedRateLimiter,
+    authenticatedRateLimiter,
     bodyParsers = [],
   } = options;
 
@@ -156,7 +162,7 @@ export function createAuthRouter(options: AuthRouterOptions): ExpressRouter {
   });
 
   // 1. GET /login — Public endpoint initiating OIDC Authorization Code Flow with PKCE
-  router.get('/login', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  router.get('/login', authRateLimiter, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const rawReturnTo = typeof req.query['returnTo'] === 'string' ? req.query['returnTo'].trim() : undefined;
       const returnTo =
@@ -175,7 +181,7 @@ export function createAuthRouter(options: AuthRouterOptions): ExpressRouter {
   });
 
   // 2. GET /callback — Public callback endpoint completing OIDC exchange & establishing session
-  router.get('/callback', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  router.get('/callback', authRateLimiter, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const txnExtract = readOidcTxnCookie(req.headers['cookie'], authConfig.cookies);
       if (!txnExtract.present || txnExtract.status !== 'ok' || !txnExtract.value) {
@@ -269,7 +275,7 @@ export function createAuthRouter(options: AuthRouterOptions): ExpressRouter {
   });
 
   // 3. GET /me — Protected endpoint returning authenticated user identity & session anti-CSRF token
-  router.get('/me', sessionAuthMiddleware, (req: Request, res: Response): void => {
+  router.get('/me', unauthenticatedRateLimiter, sessionAuthMiddleware, authenticatedRateLimiter, (req: Request, res: Response): void => {
     res.status(200).json({
       data: {
         actor: req.actor,
@@ -280,7 +286,7 @@ export function createAuthRouter(options: AuthRouterOptions): ExpressRouter {
   });
 
   // 4. POST /logout — Protected endpoint requiring session authentication and CSRF token before body parsing
-  router.post('/logout', sessionAuthMiddleware, csrfMiddleware, ...bodyParsers, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  router.post('/logout', unauthenticatedRateLimiter, sessionAuthMiddleware, authenticatedRateLimiter, csrfMiddleware, ...bodyParsers, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const parsedResult = LogoutBodySchema.safeParse(req.body ?? {});
       if (!parsedResult.success) {
