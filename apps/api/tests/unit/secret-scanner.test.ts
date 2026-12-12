@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -20,25 +21,24 @@ const gitleaksBinaryPath = path.join(
 
 interface CustomScannerModule {
   normalizeRepoPath: (p: string) => string;
+  sanitizeDiagnosticPath: (p: string, root?: string) => string;
   isForbiddenTrackedFile: (p: string) => boolean;
   listGitScopedFiles: (root?: string) => string[];
   scanContentForSecrets: (
     relPath: string,
     content: string,
+    root?: string,
   ) => {
     violations: Array<{
       file: string;
       line: number;
       ruleId: string;
       description: string;
-      digestPrefix: string;
-      length: number;
+      remediation: string;
     }>;
     allowlistedHits: Array<{
       file: string;
       line: number;
-      digestPrefix: string;
-      length: number;
       reason: string;
     }>;
   };
@@ -59,6 +59,7 @@ describe('Secret Scanners (Gitleaks v8.24.2 & Custom Defense-in-Depth Scanner)',
     expect(cliRes.status).toBe(0);
     expect(cliRes.stdout).toContain('ALLOWLISTED_SYNTHETIC_FIXTURE');
     expect(cliRes.stdout).toContain('Zero real secrets or unapproved credentials detected');
+    expect(cliRes.stdout).not.toMatch(/sha256=|len=/i);
   });
 
   it('normalizes Windows backslash paths and rejects forbidden tracked .env and private key files while permitting .env.example templates', async () => {
@@ -173,14 +174,32 @@ describe('Secret Scanners (Gitleaks v8.24.2 & Custom Defense-in-Depth Scanner)',
     expect(serialized).not.toContain(syntheticGithubPat);
     expect(serialized).not.toContain(syntheticAwsKey);
     expect(serialized).not.toContain(syntheticPgPass);
+    expect(serialized).not.toContain('digestPrefix');
+    expect(serialized).not.toContain('"length"');
+    for (const candidate of [
+      syntheticFullJwt,
+      syntheticGithubPat,
+      syntheticAwsKey,
+      syntheticPgPass,
+    ]) {
+      const fullDigest = createHash('sha256').update(candidate, 'utf8').digest('hex');
+      expect(serialized).not.toContain(fullDigest.slice(0, 8));
+      expect(serialized).not.toContain(fullDigest.slice(0, 16));
+    }
   });
 
-  it('returns nonzero exit status from CLI without printing raw secrets when scanning a file with an unallowlisted synthetic credential', () => {
+  it('returns nonzero exit status from CLI without printing raw secrets, lengths, or SHA-256 digests/prefixes when scanning an unallowlisted fixture', () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-scanner-neg-'));
     try {
       const tmpFile = path.join(tmpDir, 'synthetic-leak.ts');
       const syntheticGhToken = ['ghp', '_', 'Z9y8X7w6V5u4T3s2R1q0P9o8N7m6L5k4J3i2'].join('');
-      fs.writeFileSync(tmpFile, `export const token = '${syntheticGhToken}';\n`, 'utf8');
+      const syntheticPgPass = ['WeakHuman', 'Pass916!'].join('');
+      const pgLine = `export const dbUrl = 'postgresql://svc:${syntheticPgPass}@db.internal:5432/app';`;
+      fs.writeFileSync(
+        tmpFile,
+        `export const token = '${syntheticGhToken}';\n${pgLine}\n`,
+        'utf8',
+      );
 
       const cliRes = spawnSync(
         process.execPath,
@@ -194,7 +213,23 @@ describe('Secret Scanners (Gitleaks v8.24.2 & Custom Defense-in-Depth Scanner)',
       expect(cliRes.status).toBe(1);
       const combinedOutput = `${cliRes.stdout}\n${cliRes.stderr}`;
       expect(combinedOutput).toContain('GITHUB_TOKEN');
+      expect(combinedOutput).toContain('UNAPPROVED_POSTGRES_URI_PASSWORD');
+      expect(combinedOutput).toContain('<external-target>/synthetic-leak.ts:1');
+      expect(combinedOutput).toContain('<external-target>/synthetic-leak.ts:2');
+      expect(combinedOutput).toContain('Remediation:');
       expect(combinedOutput).not.toContain(syntheticGhToken);
+      expect(combinedOutput).not.toContain(syntheticPgPass);
+      expect(combinedOutput).not.toContain('db.internal');
+      expect(combinedOutput).not.toMatch(/\blen\s*=/i);
+      expect(combinedOutput).not.toMatch(/\bsha256\s*=/i);
+
+      for (const secretVal of [syntheticGhToken, syntheticPgPass]) {
+        const digest = createHash('sha256').update(secretVal, 'utf8').digest('hex');
+        expect(combinedOutput).not.toContain(digest.slice(0, 8));
+        expect(combinedOutput).not.toContain(digest.slice(0, 16));
+        expect(combinedOutput).not.toContain(digest);
+        expect(combinedOutput).not.toContain(String(secretVal.length));
+      }
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -346,5 +381,56 @@ describe('Secret Scanners (Gitleaks v8.24.2 & Custom Defense-in-Depth Scanner)',
       ].join('\n'),
     );
     expect(goodCompose.violations).toHaveLength(0);
+  });
+
+  it('passes on clean temporary files, blocks log/workflow-command injection in paths, and fails closed without leakage on invalid CLI targets', async () => {
+    const scanner = await loadCustomScanner();
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-scanner-clean-'));
+    try {
+      const cleanFile = path.join(tmpDir, 'clean.ts');
+      fs.writeFileSync(cleanFile, 'export const status = "ok";\n', 'utf8');
+
+      const cleanRes = spawnSync(
+        process.execPath,
+        [customScannerScript, '--target', cleanFile],
+        { cwd: repoRoot, encoding: 'utf8' },
+      );
+      expect(cleanRes.status).toBe(0);
+      expect(cleanRes.stdout).toContain('Zero real secrets or unapproved credentials detected');
+
+      // Log / GitHub Actions workflow command injection neutralization
+      const syntheticUrlPass = ['Inject', 'Pass', '_99'].join('');
+      const injectedPathScan = scanner.scanContentForSecrets(
+        'src/file\r\n::error file=x::pwned%0a.ts',
+        `const url = "postgresql://user:${syntheticUrlPass}@db.local:5432/app";`,
+      );
+      expect(injectedPathScan.violations).toHaveLength(1);
+      const sanitizedFile = injectedPathScan.violations[0]?.file ?? '';
+      expect(sanitizedFile).not.toMatch(/[\r\n]/);
+      expect(sanitizedFile).not.toContain('::');
+      expect(sanitizedFile.toLowerCase()).not.toContain('%0a');
+
+      // Missing target file fails closed with static code (never silently passes or dumps stack traces)
+      const missingRes = spawnSync(
+        process.execPath,
+        [customScannerScript, '--target', path.join(tmpDir, 'does-not-exist.ts')],
+        { cwd: repoRoot, encoding: 'utf8' },
+      );
+      expect(missingRes.status).toBe(1);
+      expect(missingRes.stderr).toContain('TARGET_NOT_READABLE');
+      expect(missingRes.stderr).not.toContain('ENOENT');
+      expect(missingRes.stderr).not.toContain('does-not-exist.ts');
+
+      // Missing --target argument fails closed cleanly
+      const badArgRes = spawnSync(
+        process.execPath,
+        [customScannerScript, '--target'],
+        { cwd: repoRoot, encoding: 'utf8' },
+      );
+      expect(badArgRes.status).toBe(1);
+      expect(badArgRes.stderr).toContain('INVALID_CLI_ARGUMENTS');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });
