@@ -24,6 +24,15 @@ export const DEFAULT_MCP_LOGICAL_AUDIENCE = 'secureflow-mcp';
 export const DEFAULT_MCP_ALLOWED_CLIENT_ID = 'secureflow-mcp-client';
 export const DEFAULT_MCP_REQUIRED_SCOPE = 'mcp:tools:read';
 export const DEFAULT_MAX_REQUEST_BODY_SIZE = 262_144; // 256 KiB
+export const DEFAULT_MCP_RATE_LIMIT_WINDOW_MS = 60_000;
+export const DEFAULT_MCP_RATE_LIMIT_MAX = 120;
+export const DEFAULT_MCP_PRM_RATE_LIMIT_MAX = 120;
+
+export interface McpRateLimitConfig {
+  readonly windowMs: number;
+  readonly maxRequests: number;
+  readonly prmMaxRequests: number;
+}
 
 export interface McpOAuthResourceConfig {
   readonly issuerUrl: string;
@@ -48,8 +57,25 @@ export interface McpRuntimeConfig {
   readonly allowedOrigins: readonly string[];
   readonly maxRequestBodySize: number;
   readonly logLevel: 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace' | 'silent';
+  readonly rateLimit: McpRateLimitConfig;
   readonly oauth: McpOAuthResourceConfig;
 }
+
+const strictRateLimitInt = (minValue: number, maxValue: number, defaultValue: number) =>
+  z.preprocess(
+    (val) => {
+      if (val === undefined || val === null) return undefined;
+      if (typeof val === 'string') {
+        const trimmed = val.trim();
+        return trimmed.length === 0 ? undefined : trimmed;
+      }
+      return val;
+    },
+    z
+      .union([z.number().int(), z.string().regex(/^\d+$/, 'Must be a positive base-10 integer').transform((v) => Number(v))])
+      .pipe(z.number().int().min(minValue).max(maxValue))
+      .default(defaultValue),
+  );
 
 const RawMcpEnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -92,6 +118,9 @@ const RawMcpEnvSchema = z.object({
   LOG_LEVEL: z
     .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
     .optional(),
+  MCP_RATE_LIMIT_WINDOW_MS: strictRateLimitInt(100, 86_400_000, DEFAULT_MCP_RATE_LIMIT_WINDOW_MS),
+  MCP_RATE_LIMIT_MAX: strictRateLimitInt(1, 100_000, DEFAULT_MCP_RATE_LIMIT_MAX),
+  MCP_PRM_RATE_LIMIT_MAX: strictRateLimitInt(1, 100_000, DEFAULT_MCP_PRM_RATE_LIMIT_MAX),
 });
 
 function isLoopbackHostname(hostname: string): boolean {
@@ -318,6 +347,11 @@ export function loadMcpConfig(
     allowedOrigins,
     maxRequestBodySize: data.MCP_MAX_BODY_BYTES,
     logLevel,
+    rateLimit: {
+      windowMs: data.MCP_RATE_LIMIT_WINDOW_MS,
+      maxRequests: data.MCP_RATE_LIMIT_MAX,
+      prmMaxRequests: data.MCP_PRM_RATE_LIMIT_MAX,
+    },
     oauth: {
       issuerUrl,
       jwksUri: jwksUriObj.href,

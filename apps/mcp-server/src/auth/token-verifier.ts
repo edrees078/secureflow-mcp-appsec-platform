@@ -111,7 +111,18 @@ function normalizeScopeList(payload: JWTPayload): string[] {
   return Array.from(scopes);
 }
 
-function normalizeUrlComparisonKey(raw: string): string {
+/**
+ * Strips trailing ASCII forward slashes in linear O(n) time without polynomial regex backtracking.
+ */
+export function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
+  return end === value.length ? value : value.slice(0, end);
+}
+
+export function normalizeUrlComparisonKey(raw: string): string {
   try {
     const parsed = new URL(raw);
     const cleanHref =
@@ -120,7 +131,7 @@ function normalizeUrlComparisonKey(raw: string): string {
         : parsed.href;
     return cleanHref;
   } catch {
-    return raw.trim().replace(/\/+$/, '');
+    return stripTrailingSlashes(raw.trim());
   }
 }
 

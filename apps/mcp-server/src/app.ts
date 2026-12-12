@@ -19,6 +19,10 @@ import type { ActorContext, UserProfileEntity } from '@secureflow/domain';
 import type { Logger } from 'pino';
 import { loadMcpConfig, type McpRuntimeConfig } from './config/env.js';
 import {
+  createMcpRateLimiters,
+  type McpRateLimitOptions,
+} from './middleware/rate-limit.js';
+import {
   McpJwtTokenVerifier,
   createMcpBearerAuthMiddleware,
   type McpAuthenticatedExtra,
@@ -47,6 +51,7 @@ export interface CreateMcpAppOptions {
   readonly config?: McpRuntimeConfig;
   readonly verifier?: OAuthTokenVerifier;
   readonly logger?: Logger;
+  readonly rateLimit?: McpRateLimitOptions;
   readonly onAuthenticatedRequest?: (context: McpAuthenticatedSessionContext) => void;
   readonly onToolInvocation?: (entry: McpToolInvocationLogEntry) => void;
 }
@@ -108,6 +113,7 @@ export function createMcpApp(
   const config = options?.config ?? loadMcpConfig(process.env);
   const logger = options?.logger ?? mcpLogger;
   const verifier = options?.verifier ?? new McpJwtTokenVerifier({ config, logger });
+  const rateLimiters = createMcpRateLimiters(config.rateLimit, options?.rateLimit);
 
   const basePrm = buildOAuthProtectedResourceMetadata({
     oauthMetadata: {
@@ -206,15 +212,15 @@ export function createMcpApp(
   app.use(hostHeaderValidation([...config.allowedHosts]));
   app.use(originValidation([...config.allowedOrigins]));
 
-  // 3. RFC 9728 OAuth 2.0 Protected Resource Metadata discovery endpoints
+  // 3. RFC 9728 OAuth 2.0 Protected Resource Metadata discovery endpoints (network rate-limited)
   const rsPath = config.resourceServerUrl.pathname;
   const prmRouter = createProtectedResourceMetadataRouter(protectedResourceMetadata);
   if (rsPath && rsPath !== '/') {
-    app.use(`/.well-known/oauth-protected-resource${rsPath}`, prmRouter);
+    app.use(`/.well-known/oauth-protected-resource${rsPath}`, rateLimiters.prmRateLimiter, prmRouter);
   }
-  app.use('/.well-known/oauth-protected-resource', prmRouter);
+  app.use('/.well-known/oauth-protected-resource', rateLimiters.prmRateLimiter, prmRouter);
 
-  // 4. Canonical MCP Streamable HTTP endpoint (authenticated via OAuth 2.1 Bearer token)
+  // 4. Canonical MCP Streamable HTTP endpoint (network + Bearer OAuth 2.1 + principal rate limiting)
   const bearerAuthMiddleware = createMcpBearerAuthMiddleware({
     config,
     verifier,
@@ -223,9 +229,15 @@ export function createMcpApp(
   });
 
   const mcpEndpointPath = rsPath && rsPath !== '' ? rsPath : '/mcp';
-  app.all(mcpEndpointPath, bearerAuthMiddleware, async (req: Request, res: Response): Promise<void> => {
-    await nodeMcpHandler(req, res);
-  });
+  app.all(
+    mcpEndpointPath,
+    rateLimiters.mcpNetworkRateLimiter,
+    bearerAuthMiddleware,
+    rateLimiters.mcpPrincipalRateLimiter,
+    async (req: Request, res: Response): Promise<void> => {
+      await nodeMcpHandler(req, res);
+    },
+  );
 
   // 5. Fail-closed 404 handler for any non-MCP path
   app.use((_req: Request, res: Response): void => {
@@ -258,6 +270,7 @@ export function createMcpApp(
     protectedResourceMetadata,
     protectedResourceMetadataUrl,
     close: async (): Promise<void> => {
+      await rateLimiters.shutdown();
       await mcpHandler.close();
     },
   };
