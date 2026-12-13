@@ -1,3 +1,4 @@
+import './api/csp-zod-init.js';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './styles/app.css';

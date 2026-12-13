@@ -1,6 +1,8 @@
 import { isNonEmptyString } from '@secureflow/shared';
 import type { FindingSeverity, FindingStatus } from './enums.js';
 
+export { configureSchemaRuntime } from './runtime.js';
+
 // Canonical Enums and Schemas
 export * from './enums.js';
 
