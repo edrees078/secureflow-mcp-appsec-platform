@@ -640,11 +640,19 @@ function redactReportFiles(reportDir) {
   for (const name of fs.readdirSync(reportDir)) {
     const full = path.join(reportDir, name);
     if (!fs.statSync(full).isFile()) continue;
-    if (name.endsWith('.json') || name.endsWith('.html') || name.endsWith('.xml')) {
+    if (
+      name.endsWith('.json') ||
+      name.endsWith('.html') ||
+      name.endsWith('.xml') ||
+      name.endsWith('.yaml') ||
+      name.endsWith('.yml')
+    ) {
       let content = fs.readFileSync(full, 'utf8');
       content = content.replace(/Bearer\s+[A-Za-z0-9._~+/=-]{20,}/gi, 'Bearer [REDACTED_TOKEN]');
       content = content.replace(/(sf_session|__Host-sf_session)=[^;\s"'<]+/gi, '$1=[REDACTED_SESSION]');
-      fs.writeFileSync(full, content, 'utf8');
+      const tmp = `${full}.redacted-${process.pid}`;
+      fs.writeFileSync(tmp, content, { encoding: 'utf8', mode: 0o600 });
+      fs.renameSync(tmp, full);
     }
   }
 }
@@ -674,7 +682,12 @@ async function main() {
     fs.chmodSync(workTmpDir, 0o711);
   }
   ensureContainerWritableDir(realmImportDir);
-  ensureContainerWritableDir(authOutDir);
+  if (process.platform === 'win32') {
+    ensureContainerWritableDir(authOutDir);
+  } else {
+    fs.mkdirSync(authOutDir, { recursive: true, mode: 0o700 });
+    fs.chmodSync(authOutDir, 0o700);
+  }
   ensureContainerWritableDir(afPlanDir);
 
   const zapPgPort = '15433';
@@ -849,11 +862,16 @@ async function main() {
     }
 
     console.log('=== [6/8] Acquiring ephemeral auth & verifying MCP JSON-RPC authorization semantics ===');
+    const dockerHostUserArgs =
+      typeof process.getuid === 'function' && typeof process.getgid === 'function'
+        ? ['--user', `${process.getuid()}:${process.getgid()}`]
+        : [];
     runCommand(
       'docker',
       [
         'run',
         '--rm',
+        ...dockerHostUserArgs,
         '--network',
         INTERNAL_NETWORK,
         '-v',
@@ -888,6 +906,7 @@ async function main() {
       [
         'run',
         '--rm',
+        ...dockerHostUserArgs,
         '--network',
         INTERNAL_NETWORK,
         '-v',
