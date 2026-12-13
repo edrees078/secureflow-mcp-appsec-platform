@@ -68,6 +68,7 @@ class HardenedCdpClient {
   public readonly responses: RecordedResponse[] = [];
   public readonly consoleErrors: string[] = [];
   public readonly exceptions: string[] = [];
+  public loadEventCount = 0;
 
   private constructor(ws: WebSocket) {
     this.ws = ws;
@@ -88,7 +89,9 @@ class HardenedCdpClient {
         }
         return;
       }
-      if (msg.method === 'Network.requestWillBeSent' && msg.params) {
+      if (msg.method === 'Page.loadEventFired') {
+        this.loadEventCount += 1;
+      } else if (msg.method === 'Network.requestWillBeSent' && msg.params) {
         const req = msg.params['request'] as {
           url: string;
           method: string;
@@ -514,12 +517,20 @@ async function main(): Promise<void> {
     console.log('PASS 5: CSRF-protected PATCH verified (403 without token, 200 with X-CSRF-Token)');
 
     // 6. Session restoration on full page reload
+    await cdp.evaluate('window.__sfPreReloadDocument = true');
+    const loadsBeforeReload = cdp.loadEventCount;
+    const authMe200BeforeReload = cdp.responses.filter(
+      (r) => r.url.endsWith('/api/v1/auth/me') && r.status === 200,
+    ).length;
     await cdp.send('Page.reload', { ignoreCache: false });
     await waitFor(
       async () =>
         cdp !== null &&
+        cdp.loadEventCount > loadsBeforeReload &&
+        cdp.responses.filter((r) => r.url.endsWith('/api/v1/auth/me') && r.status === 200).length >
+          authMe200BeforeReload &&
         cdp.evaluate<boolean>(
-          `window.location.href === ${JSON.stringify(`${webOrigin}/workspace`)} && document.body?.innerText?.includes('SecureFlow Authenticated Shell') && document.querySelector('[data-testid="csrf-status"]')?.textContent === 'Loaded in memory'`,
+          `window.__sfPreReloadDocument === undefined && window.location.href === ${JSON.stringify(`${webOrigin}/workspace`)} && document.body?.innerText?.includes('SecureFlow Authenticated Shell') && document.querySelector('[data-testid="csrf-status"]')?.textContent === 'Loaded in memory' && Boolean(Array.from(document.querySelectorAll('button')).find(b => b.textContent?.includes('Sign out') && !b.disabled))`,
         ),
       'Session reload restoration',
     );

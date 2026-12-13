@@ -424,10 +424,10 @@ jobs:
         url: "${apiOrigin}/api/v1/findings"
         method: "GET"
         responseCode: 401
-      - name: "API Unknown Route (404)"
+      - name: "API Unauthenticated Unknown /api/v1 Route (401)"
         url: "${apiOrigin}/api/v1/not-found-check"
         method: "GET"
-        responseCode: 404
+        responseCode: 401
       - name: "MCP Protected Resource Metadata (/mcp)"
         url: "${mcpOrigin}/.well-known/oauth-protected-resource/mcp"
         method: "GET"
@@ -812,8 +812,11 @@ async function main() {
     const spiderOptions =
       '-config spider.postForm=false -config spider.processForm=false -config spider.maxDepth=3 -config spider.maxChildren=25 -config spider.thread=1 -config spider.requestWaitTime=1000 -config connection.timeoutInSecs=10';
 
+    const pscanHelperHostPath = path.join(REPO_ROOT, 'infra/zap/zap-pscan-api.py');
+
     for (const target of baselineTargets) {
       console.log(`Running zap-baseline.py against ${target.component} (${target.url})...`);
+      const queueStatusFile = `${target.prefix}-queue.json`;
       const res = runDockerCommandAllowNonZero([
         'run',
         '--rm',
@@ -821,6 +824,10 @@ async function main() {
         INTERNAL_NETWORK,
         '-v',
         `${toDockerMountPath(reportDir)}:/zap/wrk:rw`,
+        '-v',
+        `${toDockerMountPath(pscanHelperHostPath)}:/zap/plan/zap-pscan-api.py:ro`,
+        '-e',
+        `ZAP_QUEUE_STATUS_FILE=${queueStatusFile}`,
         ZAP_IMMUTABLE_IMAGE,
         'zap-baseline.py',
         '-t',
@@ -830,6 +837,10 @@ async function main() {
         '1',
         '-D',
         '5',
+        '-T',
+        '3',
+        '--hook',
+        '/zap/plan/zap-pscan-api.py',
         '-z',
         spiderOptions,
         '-J',
@@ -840,6 +851,10 @@ async function main() {
         `${target.prefix}.xml`,
       ]);
       const parsed = summarizeZapJsonReport(path.join(reportDir, `${target.prefix}.json`));
+      const queueStatusPath = path.join(reportDir, queueStatusFile);
+      const passiveQueue = fs.existsSync(queueStatusPath)
+        ? JSON.parse(fs.readFileSync(queueStatusPath, 'utf8'))
+        : null;
       const consoleLines = sanitizeLogText(`${res.stdout}\n${res.stderr}`)
         .split(/\r?\n/)
         .map((line) => line.trim())
@@ -854,10 +869,11 @@ async function main() {
         exitCode: res.exitCode,
         durationMs: res.durationMs,
         consoleHighlights: consoleLines,
+        passiveQueue,
         summary: parsed,
       });
       console.log(
-        `  -> ${target.component}: exitCode=${res.exitCode}, duration=${res.durationMs}ms, uniqueAlerts=${parsed.alerts.length}, instances=${parsed.totalInstances}`,
+        `  -> ${target.component}: exitCode=${res.exitCode}, duration=${res.durationMs}ms, uniqueAlerts=${parsed.alerts.length}, instances=${parsed.totalInstances}, recordsToScanFinal=${String(passiveQueue?.recordsToScanFinal ?? 'missing')}`,
       );
     }
 
@@ -958,11 +974,16 @@ async function main() {
       `${toDockerMountPath(reportDir)}:/zap/wrk:rw`,
       '-v',
       `${toDockerMountPath(afPlanDir)}:/zap/plan:ro`,
+      '-v',
+      `${toDockerMountPath(pscanHelperHostPath)}:/zap/helpers/zap-pscan-api.py:ro`,
+      '--entrypoint',
+      'python3',
       ZAP_IMMUTABLE_IMAGE,
-      'zap.sh',
-      '-cmd',
-      '-autorun',
+      '/zap/helpers/zap-pscan-api.py',
+      '--run-af-plan',
       '/zap/plan/zap-af-passive.yaml',
+      '--evidence-out',
+      '/zap/wrk/zap-af-execution-evidence.json',
     ]);
     fs.rmSync(afPlanPath, { force: true });
 
@@ -973,34 +994,43 @@ async function main() {
     const afOutputSummary = fs.existsSync(afSummaryPath)
       ? JSON.parse(fs.readFileSync(afSummaryPath, 'utf8'))
       : null;
+    const afEvidencePath = path.join(reportDir, 'zap-af-execution-evidence.json');
+    const afEvidence = fs.existsSync(afEvidencePath)
+      ? JSON.parse(fs.readFileSync(afEvidencePath, 'utf8'))
+      : null;
 
     const afConsoleHighlights = sanitizeLogText(`${afRes.stdout}\n${afRes.stderr}`)
       .split(/\r?\n/)
       .map((line) => line.trim())
-      .filter((line) =>
-        /(requestor|passiveScan-wait|outputSummary|report|Job .* finished|Automation Framework|WARN|ERROR|failed|sent \d+ requests)/i.test(
-          line,
-        ),
-      );
+      .filter((line) => line.length > 0);
 
-    const requestCount = afConsoleHighlights.filter((l) =>
-      l.startsWith('Job requestor requesting URL '),
-    ).length;
-    const passiveScanDrained = afConsoleHighlights.some((l) =>
-      /Job passiveScan-wait finished/i.test(l),
+    const passiveQueue = afEvidence?.passiveQueue ?? null;
+    const executedRequests = Array.isArray(afEvidence?.executedRequests)
+      ? afEvidence.executedRequests
+      : [];
+    const passiveScanDrained = Boolean(
+      passiveQueue &&
+        passiveQueue.source === 'zap_local_management_api' &&
+        passiveQueue.timedOut === false &&
+        passiveQueue.recordsToScanFinal === 0 &&
+        passiveQueue.activeTasksFinal === 0,
     );
 
     results.automationFramework = {
       exitCode: afRes.exitCode,
       durationMs: afRes.durationMs,
-      requestCount,
+      requestCount: executedRequests.length,
       passiveScanDrained,
+      passiveQueue,
+      planErrors: Array.isArray(afEvidence?.planErrors) ? afEvidence.planErrors : [],
+      planWarnings: Array.isArray(afEvidence?.planWarnings) ? afEvidence.planWarnings : [],
+      executedRequests,
       consoleHighlights: afConsoleHighlights,
       outputSummary: afOutputSummary,
       summary: afParsed,
     };
     console.log(
-      `  -> automationFramework: exitCode=${afRes.exitCode}, requests=${requestCount}, passiveScanDrained=${passiveScanDrained}, uniqueAlerts=${afParsed.alerts.length}, instances=${afParsed.totalInstances}`,
+      `  -> automationFramework: exitCode=${afRes.exitCode}, requests=${executedRequests.length}, passiveScanDrained=${passiveScanDrained}, recordsToScanFinal=${String(passiveQueue?.recordsToScanFinal ?? 'missing')}, uniqueAlerts=${afParsed.alerts.length}, instances=${afParsed.totalInstances}`,
     );
 
     results.rateLimit429Count = countContainer429Responses();

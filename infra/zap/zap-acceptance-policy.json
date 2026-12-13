@@ -1,14 +1,40 @@
 {
-  "policyVersion": "1.0.0",
-  "description": "SecureFlow isolated OWASP ZAP passive assessment acceptance policy (P7-05 / P7-08). Enforces strict coverage, queue completion, semantic MCP checks, and narrowly scoped dispositions without silent rule suppression.",
+  "policyVersion": "1.1.0",
+  "description": "SecureFlow isolated OWASP ZAP passive assessment acceptance policy (P7-05 / P7-08). Requires explicit 25-operation wire-level execution proof, authoritative passive queue exhaustion via ZAP management API, MCP semantic assertions, and narrowly scoped dispositions without silent suppression.",
   "requiredBaselineComponents": ["frontend", "api", "mcp"],
   "allowedAuthorizedOrigins": [
     "http://zap-web:14173",
     "http://zap-api:13000",
     "http://zap-mcp:13001"
   ],
-  "minimumAutomationRequests": 24,
   "maxRateLimit429Count": 0,
+  "requiredAutomationOperations": [
+    { "id": "op-01-frontend-root", "method": "GET", "origin": "http://zap-web:14173", "path": "/", "expectedStatus": 200 },
+    { "id": "op-02-frontend-login", "method": "GET", "origin": "http://zap-web:14173", "path": "/login", "expectedStatus": 200 },
+    { "id": "op-03-frontend-missing-asset", "method": "GET", "origin": "http://zap-web:14173", "path": "/assets/missing-check.js", "expectedStatus": 404 },
+    { "id": "op-04-frontend-missing-robots", "method": "GET", "origin": "http://zap-web:14173", "path": "/robots.txt", "expectedStatus": 404 },
+    { "id": "op-05-api-health-ready", "method": "GET", "origin": "http://zap-api:13000", "path": "/health/ready", "expectedStatus": 200 },
+    { "id": "op-06-api-unauth-me", "method": "GET", "origin": "http://zap-api:13000", "path": "/api/v1/auth/me", "expectedStatus": 401 },
+    { "id": "op-07-api-unauth-projects", "method": "GET", "origin": "http://zap-api:13000", "path": "/api/v1/projects", "expectedStatus": 401 },
+    { "id": "op-08-api-unauth-findings", "method": "GET", "origin": "http://zap-api:13000", "path": "/api/v1/findings", "expectedStatus": 401 },
+    { "id": "op-09-api-unknown-route", "method": "GET", "origin": "http://zap-api:13000", "path": "/api/v1/not-found-check", "expectedStatus": 401 },
+    { "id": "op-10-mcp-prm-mcp", "method": "GET", "origin": "http://zap-mcp:13001", "path": "/.well-known/oauth-protected-resource/mcp", "expectedStatus": 200 },
+    { "id": "op-11-mcp-prm-root", "method": "GET", "origin": "http://zap-mcp:13001", "path": "/.well-known/oauth-protected-resource", "expectedStatus": 200 },
+    { "id": "op-12-mcp-unauth-post", "method": "POST", "origin": "http://zap-mcp:13001", "path": "/mcp", "expectedStatus": 401, "operationTag": "initialize" },
+    { "id": "op-13-mcp-unknown-route", "method": "GET", "origin": "http://zap-mcp:13001", "path": "/not-found-check", "expectedStatus": 404 },
+    { "id": "op-14-api-auth-me", "method": "GET", "origin": "http://zap-api:13000", "path": "/api/v1/auth/me", "expectedStatus": 200 },
+    { "id": "op-15-api-auth-projects", "method": "GET", "origin": "http://zap-api:13000", "path": "/api/v1/projects", "expectedStatus": 200 },
+    { "id": "op-16-api-auth-alpha-project", "method": "GET", "origin": "http://zap-api:13000", "path": "/api/v1/projects/22222222-2222-4222-8222-222222222201", "expectedStatus": 200 },
+    { "id": "op-17-api-auth-beta-bola", "method": "GET", "origin": "http://zap-api:13000", "path": "/api/v1/projects/22222222-2222-4222-8222-222222222202", "expectedStatus": 404 },
+    { "id": "op-18-api-auth-findings", "method": "GET", "origin": "http://zap-api:13000", "path": "/api/v1/findings", "expectedStatus": 200 },
+    { "id": "op-19-api-auth-alpha-finding", "method": "GET", "origin": "http://zap-api:13000", "path": "/api/v1/findings/33333333-3333-4333-8333-333333333301", "expectedStatus": 200 },
+    { "id": "op-20-mcp-auth-initialize", "method": "POST", "origin": "http://zap-mcp:13001", "path": "/mcp", "expectedStatus": 200, "operationTag": "initialize" },
+    { "id": "op-21-mcp-auth-tools-list", "method": "POST", "origin": "http://zap-mcp:13001", "path": "/mcp", "expectedStatus": 200, "operationTag": "tools/list" },
+    { "id": "op-22-mcp-auth-list-findings", "method": "POST", "origin": "http://zap-mcp:13001", "path": "/mcp", "expectedStatus": 200, "operationTag": "tools/call:list_my_findings" },
+    { "id": "op-23-mcp-auth-get-details", "method": "POST", "origin": "http://zap-mcp:13001", "path": "/mcp", "expectedStatus": 200, "operationTag": "tools/call:get_finding_details:alpha" },
+    { "id": "op-24-mcp-auth-remediation", "method": "POST", "origin": "http://zap-mcp:13001", "path": "/mcp", "expectedStatus": 200, "operationTag": "tools/call:get_remediation_summary:alpha" },
+    { "id": "op-25-mcp-auth-cross-project-bola", "method": "POST", "origin": "http://zap-mcp:13001", "path": "/mcp", "expectedStatus": 200, "operationTag": "tools/call:get_finding_details:beta" }
+  ],
   "forbiddenPluginIds": ["10038", "10055", "10020", "10021"],
   "approvedDispositions": [
     {

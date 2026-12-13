@@ -4,7 +4,38 @@ import {
   loadZapAcceptancePolicy,
 } from '../../../../scripts/evaluate-zap-policy.mjs';
 
-function createPassingSummary() {
+function createQueueTelemetry(messagesObserved = 5) {
+  return {
+    source: 'zap_local_management_api',
+    recordsToScanFinal: 0,
+    activeTasksFinal: 0,
+    maxObservedQueueDepth: 3,
+    timedOut: false,
+    drainWaitSeconds: 0.5,
+    urlsObserved: messagesObserved,
+    messagesObserved,
+  };
+}
+
+function createPassingExecutedRequests(policy: ReturnType<typeof loadZapAcceptancePolicy>) {
+  return (policy.requiredAutomationOperations as Array<{
+    method: string;
+    origin: string;
+    path: string;
+    expectedStatus: number;
+    operationTag?: string;
+  }>).map((op, idx) => ({
+    id: String(idx + 1),
+    method: op.method,
+    origin: op.origin,
+    path: op.path,
+    url: `${op.origin}${op.path}`,
+    statusCode: op.expectedStatus,
+    ...(op.operationTag ? { operationTag: op.operationTag } : {}),
+  }));
+}
+
+function createPassingSummary(policy = loadZapAcceptancePolicy()) {
   return {
     isolationVerification: {
       exitCode: 0,
@@ -22,7 +53,8 @@ function createPassingSummary() {
         component: 'frontend',
         targetUrl: 'http://zap-web:14173/',
         exitCode: 2,
-        consoleHighlights: ['Total of 5 URLs', 'Job passiveScan-wait finished, time taken: 00:00:05'],
+        passiveQueue: createQueueTelemetry(7),
+        consoleHighlights: ['Total of 5 URLs'],
         summary: {
           siteCount: 1,
           alerts: [
@@ -47,14 +79,16 @@ function createPassingSummary() {
         component: 'api',
         targetUrl: 'http://zap-api:13000/health/ready',
         exitCode: 0,
-        consoleHighlights: ['Total of 6 URLs', 'Job passiveScan-wait finished, time taken: 00:00:05'],
+        passiveQueue: createQueueTelemetry(6),
+        consoleHighlights: ['Total of 6 URLs'],
         summary: { siteCount: 1, alerts: [] },
       },
       {
         component: 'mcp',
         targetUrl: 'http://zap-mcp:13001/.well-known/oauth-protected-resource/mcp',
         exitCode: 2,
-        consoleHighlights: ['Total of 8 URLs', 'Job passiveScan-wait finished, time taken: 00:00:05'],
+        passiveQueue: createQueueTelemetry(8),
+        consoleHighlights: ['Total of 8 URLs'],
         summary: {
           siteCount: 1,
           alerts: [
@@ -76,6 +110,10 @@ function createPassingSummary() {
       exitCode: 2,
       requestCount: 25,
       passiveScanDrained: true,
+      passiveQueue: createQueueTelemetry(25),
+      planErrors: [],
+      planWarnings: [],
+      executedRequests: createPassingExecutedRequests(policy),
       outputSummary: { pass: 60, warn: 2, fail: 0 },
       summary: {
         siteCount: 3,
@@ -106,10 +144,11 @@ function createPassingSummary() {
 describe('OWASP ZAP Acceptance Policy Evaluator', () => {
   const policy = loadZapAcceptancePolicy();
 
-  it('passes when all required scans, isolation, semantic checks, queue drains, and narrow dispositions hold', () => {
-    const res = evaluateZapPolicy(createPassingSummary(), policy);
+  it('passes when all required scans, 25 explicit operations, isolation, semantic checks, management-API queue drains, and narrow dispositions hold', () => {
+    const res = evaluateZapPolicy(createPassingSummary(policy), policy);
     expect(res.passed).toBe(true);
     expect(res.violations).toEqual([]);
+    expect(res.matchedOperationsCount).toBe(25);
     expect(res.approvedMatches.length).toBeGreaterThanOrEqual(4);
   });
 
@@ -169,5 +208,42 @@ describe('OWASP ZAP Acceptance Policy Evaluator', () => {
     const failedMcp = createPassingSummary();
     failedMcp.mcpSemantics.passed = false;
     expect(evaluateZapPolicy(failedMcp, policy).passed).toBe(false);
+  });
+
+  it('rejects missing operation, duplicate substitution, wrong destination/status, non-zero passive queue, timeout, or planErrors', () => {
+    const missingOne = createPassingSummary(policy);
+    missingOne.automationFramework.executedRequests.pop();
+    const resMissing = evaluateZapPolicy(missingOne, policy);
+    expect(resMissing.passed).toBe(false);
+    expect(resMissing.matchedOperationsCount).toBe(24);
+    expect(resMissing.violations.some((v) => v.includes('op-25-mcp-auth-cross-project-bola'))).toBe(true);
+
+    const duplicatedSub = createPassingSummary(policy);
+    const idxDetails = duplicatedSub.automationFramework.executedRequests.findIndex(
+      (r) => r.operationTag === 'tools/call:get_finding_details:alpha',
+    );
+    duplicatedSub.automationFramework.executedRequests[idxDetails] = {
+      ...duplicatedSub.automationFramework.executedRequests[idxDetails]!,
+      operationTag: 'initialize',
+    };
+    const resDup = evaluateZapPolicy(duplicatedSub, policy);
+    expect(resDup.passed).toBe(false);
+    expect(resDup.violations.some((v) => v.includes('op-23-mcp-auth-get-details'))).toBe(true);
+
+    const badOrigin = createPassingSummary(policy);
+    badOrigin.automationFramework.executedRequests[0]!.origin = 'http://evil.example';
+    expect(evaluateZapPolicy(badOrigin, policy).passed).toBe(false);
+
+    const nonZeroBaselineQueue = createPassingSummary(policy);
+    nonZeroBaselineQueue.baselineScans[0]!.passiveQueue.recordsToScanFinal = 2;
+    expect(evaluateZapPolicy(nonZeroBaselineQueue, policy).passed).toBe(false);
+
+    const timedOutAfQueue = createPassingSummary(policy);
+    timedOutAfQueue.automationFramework.passiveQueue.timedOut = true;
+    expect(evaluateZapPolicy(timedOutAfQueue, policy).passed).toBe(false);
+
+    const planErrs = createPassingSummary(policy);
+    planErrs.automationFramework.planErrors = ['Requestor failed'];
+    expect(evaluateZapPolicy(planErrs, policy).passed).toBe(false);
   });
 });

@@ -76,6 +76,7 @@ class CdpClient {
   >();
   public readonly requests: Array<{ url: string; method: string; headers: Record<string, string> }> = [];
   public readonly responses: Array<{ url: string; status: number }> = [];
+  public loadEventCount = 0;
 
   private constructor(ws: WebSocket) {
     this.ws = ws;
@@ -107,7 +108,9 @@ class CdpClient {
         };
         this.requests.push({ url: req.url, method: req.method, headers: req.headers });
       }
-      if (msg.method === 'Network.responseReceived' && msg.params) {
+      if (msg.method === 'Page.loadEventFired') {
+        this.loadEventCount += 1;
+      } else if (msg.method === 'Network.responseReceived' && msg.params) {
         const resp = msg.params['response'] as { url: string; status: number };
         this.responses.push({ url: resp.url, status: resp.status });
       }
@@ -574,12 +577,20 @@ async function main(): Promise<void> {
     );
 
     // 6. Real browser Page Reload -> session restoration via GET /api/v1/auth/me
+    await cdp.evaluate('window.__sfPreReloadDocument = true');
+    const loadsBeforeReload = cdp.loadEventCount;
+    const authMe200BeforeReload = cdp.responses.filter(
+      (r) => r.url.endsWith('/api/v1/auth/me') && r.status === 200,
+    ).length;
     await cdp.send('Page.reload', { ignoreCache: false });
     await waitFor(
       async () =>
         cdp !== null &&
+        cdp.loadEventCount > loadsBeforeReload &&
+        cdp.responses.filter((r) => r.url.endsWith('/api/v1/auth/me') && r.status === 200).length >
+          authMe200BeforeReload &&
         cdp.evaluate<boolean>(
-          `window.location.href === ${JSON.stringify(`${webOrigin}/workspace`)} && document.body?.innerText?.includes('SecureFlow Authenticated Shell') && document.querySelector('[data-testid="csrf-status"]')?.textContent === 'Loaded in memory'`,
+          `window.__sfPreReloadDocument === undefined && window.location.href === ${JSON.stringify(`${webOrigin}/workspace`)} && document.body?.innerText?.includes('SecureFlow Authenticated Shell') && document.querySelector('[data-testid="csrf-status"]')?.textContent === 'Loaded in memory' && Boolean(Array.from(document.querySelectorAll('button')).find(b => b.textContent?.includes('Sign out') && !b.disabled))`,
         ),
       'Session restored after browser reload',
     );
