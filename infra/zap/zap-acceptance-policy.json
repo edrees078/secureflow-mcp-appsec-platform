@@ -1,0 +1,55 @@
+{
+  "policyVersion": "1.0.0",
+  "description": "SecureFlow isolated OWASP ZAP passive assessment acceptance policy (P7-05 / P7-08). Enforces strict coverage, queue completion, semantic MCP checks, and narrowly scoped dispositions without silent rule suppression.",
+  "requiredBaselineComponents": ["frontend", "api", "mcp"],
+  "allowedAuthorizedOrigins": [
+    "http://zap-web:14173",
+    "http://zap-api:13000",
+    "http://zap-mcp:13001"
+  ],
+  "minimumAutomationRequests": 24,
+  "maxRateLimit429Count": 0,
+  "forbiddenPluginIds": ["10038", "10055", "10020", "10021"],
+  "approvedDispositions": [
+    {
+      "pluginid": "10098",
+      "name": "Cross-Domain Misconfiguration",
+      "classification": "EXPECTED_BEHAVIOR",
+      "allowedRiskCodes": ["2"],
+      "allowedComponents": ["mcp", "automationFramework"],
+      "allowedEndpointPatterns": [
+        "^http://zap-mcp:13001/\\.well-known/oauth-protected-resource$",
+        "^http://zap-mcp:13001/\\.well-known/oauth-protected-resource/mcp$"
+      ],
+      "requiredEvidenceSubstring": "Access-Control-Allow-Origin: *",
+      "rationale": "Credential-free public RFC 9728 discovery metadata emits GET/OPTIONS read-only CORS without Access-Control-Allow-Credentials, while global originValidation and /mcp Bearer auth reject untrusted cross-origin calls.",
+      "reviewCondition": "Re-evaluate if PRM metadata includes tenant-specific fields or if deployment restricts browser Inspector origins."
+    },
+    {
+      "pluginid": "10027",
+      "name": "Information Disclosure - Suspicious Comments",
+      "classification": "FALSE_POSITIVE_CANDIDATE",
+      "allowedRiskCodes": ["0"],
+      "allowedComponents": ["frontend", "automationFramework"],
+      "allowedEndpointPatterns": [
+        "^http://zap-web:14173/assets/index-[A-Za-z0-9_-]+\\.js$"
+      ],
+      "requiredEvidenceSubstring": "n.state.matches.length",
+      "rationale": "Verified false-positive match on React Router v7 <Navigate> compiled regex literal adjacent to state.matches check in bundle.",
+      "reviewCondition": "Re-evaluate if matched snippet or endpoint changes beyond the React Router runtime warning."
+    },
+    {
+      "pluginid": "10109",
+      "name": "Modern Web Application",
+      "classification": "EXPECTED_BEHAVIOR",
+      "allowedRiskCodes": ["0"],
+      "allowedComponents": ["frontend", "automationFramework"],
+      "allowedEndpointPatterns": [
+        "^http://zap-web:14173/$",
+        "^http://zap-web:14173/login$"
+      ],
+      "rationale": "Expected informational detection of Vite ES module SPA bundle <script type=\"module\">.",
+      "reviewCondition": "Standard informational SPA signal."
+    }
+  ]
+}

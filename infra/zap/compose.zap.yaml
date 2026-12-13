@@ -1,0 +1,169 @@
+# ==============================================================================
+# SecureFlow — Disposable OWASP ZAP Passive Assessment Infrastructure
+# ==============================================================================
+# Strictly isolated from the developer Compose stack (`secureflow`, ports 5433/8080,
+# databases `secureflow_dev` and `secureflow_test`).
+#
+# Safety & Network Isolation Guarantees:
+# 1. `zap-internal` is configured with `internal: true`, preventing any outbound
+#    internet egress from Keycloak, API, MCP, Web, or OWASP ZAP containers.
+# 2. `zap-db-bridge` is attached ONLY to `zap-postgres` so the host orchestrator
+#    can run Prisma migrations and seed synthetic fixtures on `127.0.0.1:15433`.
+# 3. Uses distinct project name (`secureflow-zap-test`), distinct container names,
+#    and a dedicated ephemeral volume (`zap_postgres_data`).
+# 4. Requires runtime-supplied synthetic credentials (no hardcoded passwords/secrets).
+# ==============================================================================
+
+name: secureflow-zap-test
+
+services:
+  zap-postgres:
+    image: postgres:17-alpine
+    container_name: secureflow-zap-postgres
+    ports:
+      - "127.0.0.1:${ZAP_POSTGRES_PORT:-15433}:5432"
+    environment:
+      POSTGRES_USER: ${ZAP_POSTGRES_USER:?ZAP_POSTGRES_USER must be set}
+      POSTGRES_PASSWORD: ${ZAP_POSTGRES_PASSWORD:?ZAP_POSTGRES_PASSWORD must be set}
+      POSTGRES_DB: ${ZAP_POSTGRES_DB:-secureflow_zap_test}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - zap_postgres_data:/var/lib/postgresql/data
+      - ./init-zap-databases.sql:/docker-entrypoint-initdb.d/01-init-databases.sql:ro
+    networks:
+      - zap-internal
+      - zap-db-bridge
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB} -h 127.0.0.1"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  zap-keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2
+    container_name: secureflow-zap-keycloak
+    command: start-dev --import-realm
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://zap-postgres:5432/keycloak
+      KC_DB_USERNAME: ${ZAP_POSTGRES_USER:?ZAP_POSTGRES_USER must be set}
+      KC_DB_PASSWORD: ${ZAP_POSTGRES_PASSWORD:?ZAP_POSTGRES_PASSWORD must be set}
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${ZAP_KEYCLOAK_ADMIN_USER:?ZAP_KEYCLOAK_ADMIN_USER must be set}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${ZAP_KEYCLOAK_ADMIN_PASSWORD:?ZAP_KEYCLOAK_ADMIN_PASSWORD must be set}
+      KC_HTTP_PORT: 8080
+      KC_HOSTNAME: http://zap-keycloak:8080
+      KC_HOSTNAME_STRICT: "false"
+      KC_HEALTH_ENABLED: "true"
+      KC_METRICS_ENABLED: "false"
+      JAVA_OPTS_APPEND: "-Dkeycloak.migration.replace-placeholders=true"
+      OIDC_CLIENT_SECRET: ${ZAP_OIDC_CLIENT_SECRET:?ZAP_OIDC_CLIENT_SECRET must be set}
+      KEYCLOAK_DEV_ADMIN_PASSWORD: ${ZAP_KEYCLOAK_ADMIN_USER_PASSWORD:?ZAP_KEYCLOAK_ADMIN_USER_PASSWORD must be set}
+      KEYCLOAK_DEV_ANALYST_PASSWORD: ${ZAP_KEYCLOAK_ANALYST_USER_PASSWORD:?ZAP_KEYCLOAK_ANALYST_USER_PASSWORD must be set}
+      KEYCLOAK_DEV_DEVELOPER_PASSWORD: ${ZAP_KEYCLOAK_DEV_USER_PASSWORD:?ZAP_KEYCLOAK_DEV_USER_PASSWORD must be set}
+    volumes:
+      - ${ZAP_REALM_IMPORT_DIR:?ZAP_REALM_IMPORT_DIR must be set}:/opt/keycloak/data/import:ro
+    networks:
+      - zap-internal
+    healthcheck:
+      test: ["CMD-SHELL", "/usr/bin/bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080'"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+    depends_on:
+      zap-postgres:
+        condition: service_healthy
+
+  zap-api:
+    image: secureflow-zap-runtime:local
+    build:
+      context: ../..
+      dockerfile: infra/zap/Dockerfile
+    container_name: secureflow-zap-api
+    working_dir: /app
+    command: ["node", "/app/apps/api/dist/server.js"]
+    environment:
+      NODE_ENV: development
+      PORT: "13000"
+      LOG_LEVEL: warn
+      CORS_ORIGIN: http://zap-web:14173
+      DATABASE_URL: postgresql://${ZAP_POSTGRES_USER:?ZAP_POSTGRES_USER must be set}:${ZAP_POSTGRES_PASSWORD:?ZAP_POSTGRES_PASSWORD must be set}@zap-postgres:5432/secureflow_zap_test?schema=public
+      AUTH_ENABLED: "true"
+      OIDC_ISSUER_URL: http://zap-keycloak:8080/realms/secureflow
+      OIDC_CLIENT_ID: secureflow-bff
+      OIDC_CLIENT_SECRET: ${ZAP_OIDC_CLIENT_SECRET:?ZAP_OIDC_CLIENT_SECRET must be set}
+      OIDC_REDIRECT_URI: http://zap-api:13000/api/v1/auth/callback
+      OIDC_ALLOWED_REDIRECT_URIS: http://zap-api:13000/api/v1/auth/callback,http://zap-web:14173/api/v1/auth/callback
+      OIDC_POST_LOGOUT_REDIRECT_URI: http://zap-web:14173/login
+      OIDC_ALLOWED_POST_LOGOUT_REDIRECT_URIS: http://zap-web:14173/login
+      OIDC_ALLOW_INSECURE_HTTP: "true"
+      SESSION_COOKIE_SECURE: "false"
+    networks:
+      - zap-internal
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:13000/health/ready').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+      start_period: 5s
+    depends_on:
+      zap-keycloak:
+        condition: service_healthy
+
+  zap-mcp:
+    image: secureflow-zap-runtime:local
+    container_name: secureflow-zap-mcp
+    working_dir: /app
+    command: ["node", "/app/apps/mcp-server/dist/server.js"]
+    environment:
+      NODE_ENV: development
+      MCP_HOST: 0.0.0.0
+      MCP_PORT: "13001"
+      LOG_LEVEL: warn
+      DATABASE_URL: postgresql://${ZAP_POSTGRES_USER:?ZAP_POSTGRES_USER must be set}:${ZAP_POSTGRES_PASSWORD:?ZAP_POSTGRES_PASSWORD must be set}@zap-postgres:5432/secureflow_zap_test?schema=public
+      OIDC_ISSUER_URL: http://zap-keycloak:8080/realms/secureflow
+      OIDC_ALLOW_INSECURE_HTTP: "true"
+      MCP_RESOURCE_URL: http://zap-mcp:13001/mcp
+      MCP_ALLOWED_HOSTS: zap-mcp,zap-mcp:13001,127.0.0.1,localhost
+      MCP_ALLOWED_ORIGINS: http://zap-web:14173,http://zap-mcp:13001,zap-web,zap-mcp,127.0.0.1,localhost
+    networks:
+      - zap-internal
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:13001/.well-known/oauth-protected-resource/mcp').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+      start_period: 5s
+    depends_on:
+      zap-keycloak:
+        condition: service_healthy
+
+  zap-web:
+    image: secureflow-zap-runtime:local
+    container_name: secureflow-zap-web
+    working_dir: /app
+    command: ["node", "/app/apps/web/server/serve-dist.mjs"]
+    environment:
+      WEB_HOST: 0.0.0.0
+      WEB_PORT: "14173"
+      WEB_DIST_DIR: /app/apps/web/dist
+    networks:
+      - zap-internal
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:14173/').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+      start_period: 3s
+
+networks:
+  zap-internal:
+    driver: bridge
+    internal: true
+  zap-db-bridge:
+    driver: bridge
+
+volumes:
+  zap_postgres_data:
+    driver: local

@@ -39,6 +39,7 @@
     "security:gitleaks:dir": "node scripts/run-gitleaks.mjs dir",
     "security:gitleaks:git": "node scripts/run-gitleaks.mjs git",
     "security:scan-secrets": "node scripts/scan-secrets.mjs",
+    "security:zap:baseline": "node scripts/run-zap-baseline.mjs",
     "smoke:docker": "node scripts/smoke-docker-runtime.mjs",
     "test": "pnpm run test:boundaries && pnpm run test:unit && pnpm run test:api && pnpm run test:web && pnpm run test:mcp",
     "test:api": "pnpm --filter @secureflow/api test",
