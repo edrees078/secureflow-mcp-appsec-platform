@@ -274,8 +274,8 @@ jobs:
           ZAP_OUTER_DIR="$(mktemp -d "${RUNNER_TEMP}/sf-zap-XXXXXX")"
           chmod 700 "${ZAP_OUTER_DIR}"
           ZAP_REPORT_DIR="${ZAP_OUTER_DIR}/reports"
-          mkdir -p "${ZAP_REPORT_DIR}"
-          chmod 777 "${ZAP_REPORT_DIR}"
+          mkdir -p -m 700 "${ZAP_REPORT_DIR}"
+          chmod 700 "${ZAP_REPORT_DIR}"
           echo "ZAP_OUTER_DIR=${ZAP_OUTER_DIR}" >> "${GITHUB_ENV}"
           echo "ZAP_REPORT_DIR=${ZAP_REPORT_DIR}" >> "${GITHUB_ENV}"
 
@@ -285,11 +285,12 @@ jobs:
       - name: Print Sanitized ZAP Policy Summary (No Raw Reports Uploaded)
         if: always()
         run: |
-          SUMMARY_FILE="${ZAP_REPORT_DIR}/zap-7b3a-sanitized-summary.json"
-          if [ -f "${SUMMARY_FILE}" ]; then
+          SUMMARY_FILE="$(find "${ZAP_REPORT_DIR}" -mindepth 2 -maxdepth 2 -type f -name 'zap-7b3a-sanitized-summary.json' | head -n 1 || true)"
+          if [ -n "${SUMMARY_FILE}" ] && [ -f "${SUMMARY_FILE}" ]; then
             node -e '
               const fs = require("node:fs");
               const s = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+              console.log("Run ID:", s.runId);
               console.log("ZAP Image:", s.zapImage);
               console.log("Isolation:", JSON.stringify(s.isolationVerification));
               console.log("MCP Semantics:", JSON.stringify({ passed: s.mcpSemantics?.passed, checksPassed: s.mcpSemantics?.checksPassed }));
@@ -304,10 +305,16 @@ jobs:
             echo "No sanitized summary produced."
           fi
 
-      - name: Tear Down Disposable ZAP Infrastructure & Scrub Temp Reports
+      - name: Verify Disposable ZAP Teardown & Scrub Temp Reports
         if: always()
         run: |
-          docker compose -p secureflow-zap-test -f infra/zap/compose.zap.yaml down -v --remove-orphans || true
           if [ -n "${ZAP_OUTER_DIR:-}" ] && [ -d "${ZAP_OUTER_DIR}" ]; then
             rm -rf "${ZAP_OUTER_DIR}"
+          fi
+          REMAINING_CONTAINERS="$(docker ps -a --filter label=com.docker.compose.project=secureflow-zap-test -q)"
+          REMAINING_NETWORKS="$(docker network ls --filter label=com.docker.compose.project=secureflow-zap-test -q)"
+          REMAINING_VOLUMES="$(docker volume ls --filter label=com.docker.compose.project=secureflow-zap-test -q)"
+          if [ -n "${REMAINING_CONTAINERS}" ] || [ -n "${REMAINING_NETWORKS}" ] || [ -n "${REMAINING_VOLUMES}" ]; then
+            echo "ERROR: Leftover secureflow-zap-test Docker resources detected after ZAP runner teardown."
+            exit 1
           fi
