@@ -813,6 +813,59 @@ describe('Phase 6 (P6-01 to P6-03) — MCP Transport Foundation, RFC 9728 PRM & 
       }
     });
 
+    it('restricts cross-origin access globally while serving credential-free public RFC 9728 discovery metadata (ZAP 10098)', async () => {
+      const config = createTestMcpConfig();
+      const verifier = new McpJwtTokenVerifier({ config, jwks: localJwks });
+      const mcpInstance = createMcpApp(mockServices, { config, verifier });
+
+      try {
+        for (const prmPath of [
+          '/.well-known/oauth-protected-resource',
+          '/.well-known/oauth-protected-resource/mcp',
+        ]) {
+          const getRes = await request(mcpInstance.app)
+            .get(prmPath)
+            .set('Host', '127.0.0.1:3001')
+            .set('Origin', 'http://localhost');
+
+          expect(getRes.status).toBe(200);
+          expect(getRes.headers['access-control-allow-origin']).toBe('*');
+          expect(getRes.headers['access-control-allow-credentials']).toBeUndefined();
+          expect(getRes.headers['cache-control']).toBe('no-store');
+          expect(Object.keys(getRes.body as Record<string, unknown>).sort()).toEqual([
+            'authorization_servers',
+            'bearer_methods_supported',
+            'resource',
+            'resource_name',
+            'scopes_supported',
+          ]);
+
+          const blockedOriginRes = await request(mcpInstance.app)
+            .get(prmPath)
+            .set('Host', '127.0.0.1:3001')
+            .set('Origin', 'https://untrusted.attacker.example');
+          expect(blockedOriginRes.status).toBe(403);
+
+          const postRes = await request(mcpInstance.app)
+            .post(prmPath)
+            .set('Host', '127.0.0.1:3001')
+            .send({});
+          expect(postRes.status).toBe(405);
+          expect(postRes.headers['allow']).toBe('GET, OPTIONS');
+        }
+
+        const unauthMcpRes = await request(mcpInstance.app)
+          .post('/mcp')
+          .set('Host', '127.0.0.1:3001')
+          .set('Content-Type', 'application/json')
+          .send({ jsonrpc: '2.0', id: 1, method: 'ping' });
+        expect(unauthMcpRes.status).toBe(401);
+        expect(unauthMcpRes.headers['access-control-allow-origin']).not.toBe('*');
+      } finally {
+        await mcpInstance.close();
+      }
+    });
+
     it('starts, detects EADDRINUSE port-binding conflicts cleanly, and disposes resources on close()', async () => {
       const closeServicesSpy = vi.fn().mockResolvedValue(undefined);
       const fullServices = {
