@@ -105,11 +105,22 @@ export class TaskPolicy {
         }
 
         if (actor.isAnalyst()) {
-          return { allowed: true };
+          if (actor.hasProjectRole(projectId, 'ANALYST')) {
+            return { allowed: true };
+          }
+          return {
+            allowed: false,
+            httpStatus: 404,
+            errorCode: 'RESOURCE_NOT_FOUND',
+            reason: 'Remediation task not found',
+          };
         }
 
         if (actor.isDeveloper()) {
-          if (task.assignedToId === actor.id) {
+          if (
+            actor.hasProjectRole(projectId, 'DEVELOPER') &&
+            task.assignedToId === actor.id
+          ) {
             return { allowed: true };
           }
           // Existence hiding: unassigned task returns 404 Not Found to developer

@@ -77,19 +77,21 @@ export function deriveFindingQueryScope(
     };
   }
 
-  const accessibleProjectIds = actor.getProjectIds();
+  const allProjectIds = actor.getProjectIds();
 
   if (actor.isAnalyst()) {
+    const analystProjectIds = allProjectIds.filter((pid) => actor.hasProjectRole(pid, 'ANALYST'));
     return {
-      accessibleProjectIds,
+      accessibleProjectIds: analystProjectIds,
       unrestricted: false,
       includeDeleted: false,
     };
   }
 
   if (actor.isDeveloper()) {
+    const developerProjectIds = allProjectIds.filter((pid) => actor.hasProjectRole(pid, 'DEVELOPER'));
     return {
-      accessibleProjectIds,
+      accessibleProjectIds: developerProjectIds,
       assignedToUserId: actor.id,
       unrestricted: false,
       includeDeleted: false,

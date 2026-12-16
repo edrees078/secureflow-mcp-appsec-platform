@@ -5,6 +5,7 @@ import {
 import {
   EntityNotFoundError,
   ForbiddenError,
+  InvalidStateTransitionError,
   SecureFlowError,
 } from '@secureflow/shared';
 
@@ -300,6 +301,26 @@ export class TaskService implements ITaskService {
           projectId: targetProjectId,
           task: lockedTask,
         });
+
+        // SF-7C1-01: Remediation-note integrity — only active pre-submission tasks
+        // belonging to an IN_PROGRESS finding may have their notes updated.
+        // Terminal/submitted tasks (SUBMITTED, VERIFIED, REJECTED) and non-IN_PROGRESS
+        // findings are immutable; reassignment after rejection creates a new PENDING task.
+        if (lockedTask.status !== 'PENDING' && lockedTask.status !== 'IN_PROGRESS') {
+          throw new InvalidStateTransitionError(
+            `Cannot update notes on remediation task '${taskId}': current task status is '${lockedTask.status}', expected 'PENDING' or 'IN_PROGRESS'`,
+            lockedTask.status,
+            lockedTask.status,
+          );
+        }
+
+        if (lockedFinding.status !== 'IN_PROGRESS') {
+          throw new InvalidStateTransitionError(
+            `Cannot update notes on remediation task '${taskId}': parent finding status is '${lockedFinding.status}', expected 'IN_PROGRESS'`,
+            lockedFinding.status,
+            lockedFinding.status,
+          );
+        }
 
         // Update task notes
         const updatedTask = await repos.taskRepo.updateNotes(taskId, parsed.notes);

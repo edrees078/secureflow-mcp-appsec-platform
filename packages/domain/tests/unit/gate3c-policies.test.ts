@@ -802,5 +802,44 @@ describe('Gate 3C — Object-Level Authorization Policies & Negative Tests (Offl
       expect(syntheticActor.isMemberOf(projectA)).toBe(true);
       expect(syntheticActor.isMemberOf(projectB)).toBe(false);
     });
+
+    it('SF-7C1-03: mismatched global/project role fails closed in FindingPolicy, TaskPolicy, and deriveFindingQueryScope', () => {
+      const analystWithDevMembership = createSyntheticActorContext({
+        id: 'analyst-mismatched',
+        globalRole: 'ANALYST',
+        isActive: true,
+        memberships: [{ projectId: projectA, role: 'DEVELOPER' }],
+      });
+      const devWithAnalystMembership = createSyntheticActorContext({
+        id: 'dev-mismatched',
+        globalRole: 'DEVELOPER',
+        isActive: true,
+        memberships: [{ projectId: projectA, role: 'ANALYST' }],
+      });
+
+      expect(
+        FindingPolicy.can(analystWithDevMembership, 'view', {
+          projectId: projectA,
+          finding: { id: 'f-1', projectId: projectA, assignedToId: 'other-dev', isDeleted: false },
+        }),
+      ).toMatchObject({ allowed: false, httpStatus: 404 });
+
+      expect(
+        TaskPolicy.can(analystWithDevMembership, 'view', {
+          projectId: projectA,
+          task: { id: 't-1', findingId: 'f-1', assignedToId: 'other-dev' },
+        }),
+      ).toMatchObject({ allowed: false, httpStatus: 404 });
+
+      expect(
+        FindingPolicy.can(devWithAnalystMembership, 'view', {
+          projectId: projectA,
+          finding: { id: 'f-1', projectId: projectA, assignedToId: 'dev-mismatched', isDeleted: false },
+        }),
+      ).toMatchObject({ allowed: false, httpStatus: 404 });
+
+      expect(deriveFindingQueryScope(analystWithDevMembership).accessibleProjectIds).toEqual([]);
+      expect(deriveFindingQueryScope(devWithAnalystMembership).accessibleProjectIds).toEqual([]);
+    });
   });
 });
