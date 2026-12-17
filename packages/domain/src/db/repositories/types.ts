@@ -437,6 +437,10 @@ export interface IFindingRepository {
 
 export interface ITaskRepository {
   findById(id: string): Promise<RemediationTaskEntity | null>;
+  findByIdScoped?(
+    id: string,
+    scope: FindingQueryScope,
+  ): Promise<{ readonly task: RemediationTaskEntity; readonly projectId: string } | null>;
   findByFindingId(findingId: string): Promise<RemediationTaskEntity[]>;
   findActiveByFindingId(findingId: string): Promise<RemediationTaskEntity | null>;
   create(data: CreateTaskRepoData): Promise<RemediationTaskEntity>;

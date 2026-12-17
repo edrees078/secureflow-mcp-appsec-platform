@@ -34,6 +34,7 @@
     "db:test:closure": "tsx tests/integration/gate3d-finding-closure.integration.ts",
     "db:test:acceptance": "tsx tests/integration/gate3d-acceptance.integration.ts",
     "db:test:auth": "tsx tests/integration/gate4b1-auth-foundation.integration.ts",
+    "db:test:audit-immutability": "tsx tests/integration/gate7c-audit-db-immutability.integration.ts",
     "prisma:generate": "prisma generate",
     "prisma:validate": "prisma validate",
     "test:unit": "vitest run",

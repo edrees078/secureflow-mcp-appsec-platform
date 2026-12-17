@@ -2,6 +2,7 @@ import type { RemediationTaskStatus } from '@secureflow/schemas';
 import { Prisma } from '../../generated/prisma/client.js';
 import type {
   CreateTaskRepoData,
+  FindingQueryScope,
   ITaskRepository,
   PrismaDbClient,
   RemediationTaskEntity,
@@ -30,6 +31,50 @@ export class PrismaTaskRepository implements ITaskRepository {
       where: { id },
     });
     return task ? this.mapTask(task) : null;
+  }
+
+  /**
+   * Authorization-scoped single-query task lookup (T-I06).
+   * Joins `findings` in PostgreSQL to filter project membership, assigned Developer,
+   * and non-deleted parent finding in one parameterized query without fetching
+   * unauthorized task records into application memory.
+   */
+  public async findByIdScoped(
+    id: string,
+    scope: FindingQueryScope,
+  ): Promise<{ readonly task: RemediationTaskEntity; readonly projectId: string } | null> {
+    if (!scope || (scope.unrestricted !== true && (!scope.accessibleProjectIds || scope.accessibleProjectIds.length === 0))) {
+      return null;
+    }
+
+    const findingWhere: Prisma.FindingWhereInput = {
+      isDeleted: false,
+      ...(scope.unrestricted === true
+        ? {}
+        : { projectId: { in: scope.accessibleProjectIds ?? [] } }),
+    };
+
+    const record = await this.client.remediationTask.findFirst({
+      where: {
+        id,
+        ...(scope.assignedToUserId ? { assignedToId: scope.assignedToUserId } : {}),
+        finding: findingWhere,
+      },
+      include: {
+        finding: {
+          select: { projectId: true },
+        },
+      },
+    });
+
+    if (!record) {
+      return null;
+    }
+
+    return {
+      task: this.mapTask(record),
+      projectId: record.finding.projectId,
+    };
   }
 
   public async findByFindingId(findingId: string): Promise<RemediationTaskEntity[]> {

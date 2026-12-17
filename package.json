@@ -25,6 +25,7 @@
     "db:test:closure": "pnpm --filter @secureflow/domain run db:test:closure",
     "db:test:acceptance": "pnpm --filter @secureflow/domain run db:test:acceptance",
     "db:test:auth": "pnpm --filter @secureflow/domain run db:test:auth",
+    "db:test:audit-immutability": "pnpm --filter @secureflow/domain run db:test:audit-immutability",
     "db:test:api": "pnpm --filter @secureflow/api run test:integration",
     "db:test:keycloak": "pnpm --filter @secureflow/api run test:keycloak",
     "db:test:mcp": "pnpm --filter @secureflow/mcp-server run test:keycloak",

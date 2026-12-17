@@ -241,11 +241,32 @@ async function main() {
 
   let apiChild;
   let mcpChild;
+  const runtimeDatabaseUrl = process.env['APP_DATABASE_URL'] || process.env['DATABASE_URL'];
+  if (process.env['APP_DATABASE_URL']) {
+    const appPg = new pg.Client({
+      connectionString: process.env['APP_DATABASE_URL'],
+      connectionTimeoutMillis: 10_000,
+    });
+    await appPg.connect();
+    try {
+      const roleCheck = await appPg.query(
+        'SELECT current_user, r.rolsuper FROM pg_roles r WHERE r.rolname = current_user',
+      );
+      const row = roleCheck.rows[0];
+      assertSmoke(
+        row && row.rolsuper === false,
+        `APP_DATABASE_URL must connect as a non-superuser role, got ${JSON.stringify(row)}`,
+      );
+    } finally {
+      await appPg.end();
+    }
+  }
   try {
     apiChild = spawn(process.execPath, [apiEntrypoint], {
       cwd: path.join(REPO_ROOT, 'apps/api'),
       env: {
         ...process.env,
+        ...(runtimeDatabaseUrl ? { DATABASE_URL: runtimeDatabaseUrl } : {}),
         NODE_ENV: 'development',
         PORT: String(apiPort),
         AUTH_ENABLED: 'true',
@@ -262,6 +283,7 @@ async function main() {
       cwd: path.join(REPO_ROOT, 'apps/mcp-server'),
       env: {
         ...process.env,
+        ...(runtimeDatabaseUrl ? { DATABASE_URL: runtimeDatabaseUrl } : {}),
         NODE_ENV: 'development',
         MCP_HOST: '127.0.0.1',
         MCP_PORT: String(mcpPort),
