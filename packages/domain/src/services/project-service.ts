@@ -7,6 +7,7 @@ import {
   type AddProjectMemberInput,
 } from '@secureflow/schemas';
 import {
+  DomainValidationError,
   EntityNotFoundError,
   ForbiddenError,
   SecureFlowError,
@@ -403,6 +404,14 @@ export class ProjectService implements IProjectService {
           'Cannot add inactive user to project',
           'ACCOUNT_INACTIVE',
           400,
+        );
+      }
+
+      // SF-7C1-03: Enforce consistent global/project role alignment (no project-scoped ADMIN
+      // and no cross-role elevation/downgrade mismatch between users.global_role and project_members.role).
+      if (targetUser.globalRole !== parsed.role) {
+        throw new DomainValidationError(
+          `Project role '${parsed.role}' must match target user's global role '${targetUser.globalRole}'`,
         );
       }
 

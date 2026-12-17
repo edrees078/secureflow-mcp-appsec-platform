@@ -660,9 +660,6 @@ export class FindingService implements IFindingService {
           throw new ForbiddenError('Actor account is deactivated');
         }
         const assigneeUser = userMap.get(parsed.assignedToId);
-        if (!assigneeUser || !assigneeUser.isActive) {
-          throw new ForbiddenError('Assignee account is deactivated or does not exist');
-        }
 
         // Level 1: Row lock on target project
         const lockedProject = await repos.projectRepo.lockProject(targetProjectId, 'SHARE');
@@ -694,10 +691,19 @@ export class FindingService implements IFindingService {
           });
         }
 
-        // Project active status checked strictly AFTER membership verification
-        // Existence hiding: non-members have already been rejected with 404 above; only authorized members receive 403
+        // SF-7C1-02: Authorize caller as project Analyst BEFORE exposing project archive state,
+        // target assignee account/membership existence, OCC version, or finding lifecycle state.
+        FindingPolicy.authorize(freshActor, 'assign', {
+          projectId: targetProjectId,
+        });
+
+        // Project active status checked strictly AFTER caller authorization
         if (!lockedProject.isActive) {
           throw new ForbiddenError('Project is archived and cannot be modified');
+        }
+
+        if (!assigneeUser || !assigneeUser.isActive) {
+          throw new ForbiddenError('Assignee account is deactivated or does not exist');
         }
 
         // Verify target assignee is an active Developer member of target project
@@ -705,7 +711,7 @@ export class FindingService implements IFindingService {
         if (!lockedAssigneeMember) {
           throw new ForbiddenError('Target developer is not a member of the project');
         }
-        if (lockedAssigneeMember.role !== 'DEVELOPER') {
+        if (lockedAssigneeMember.role !== 'DEVELOPER' || assigneeUser.globalRole !== 'DEVELOPER') {
           throw new ForbiddenError('Target assignee must have DEVELOPER role in the project');
         }
 
@@ -715,7 +721,7 @@ export class FindingService implements IFindingService {
           throw new EntityNotFoundError('Finding not found');
         }
 
-        // Policy check for assign action (Analyst-scoped)
+        // Defense-in-depth policy check with locked finding context
         FindingPolicy.authorize(freshActor, 'assign', {
           finding: lockedFinding,
           projectId: lockedFinding.projectId,
@@ -896,6 +902,13 @@ export class FindingService implements IFindingService {
           throw new EntityNotFoundError('Finding not found');
         }
 
+        // SF-7C1-02: Enforce FindingPolicy (assigned Developer only) BEFORE locking active task
+        // so non-assignees/Analysts/Admins cannot probe whether an active remediation task exists.
+        FindingPolicy.authorize(freshActor, 'submit_remediation', {
+          finding: lockedFinding,
+          projectId: lockedFinding.projectId,
+        });
+
         // Level 4: Row lock on active task
         const lockedTask = await repos.taskRepo.lockActiveTaskByFindingId(findingId, 'UPDATE');
         if (!lockedTask) {
@@ -1071,8 +1084,20 @@ export class FindingService implements IFindingService {
           });
         }
 
-        // Project active status checked strictly AFTER membership verification
-        // Existence hiding: non-members have already been rejected with 404 above; only authorized members receive 403
+        // SF-7C1-02: Enforce caller role + project-Analyst authorization strictly BEFORE
+        // checking project archive state, active task existence, OCC expectedVersion,
+        // finding status, or task status (preventing version/state disclosure to Developers/Admins).
+        if (freshActor.isDeveloper()) {
+          throw new ForbiddenError('Developer cannot verify findings');
+        }
+        if (freshActor.isAdmin()) {
+          throw new ForbiddenError('Verification is an operational Analyst role; Admin cannot verify findings');
+        }
+        if (!freshActor.hasProjectRole(targetProjectId, 'ANALYST')) {
+          throw new ForbiddenError('Caller lacks Analyst role in project');
+        }
+
+        // Project active status checked strictly AFTER caller authorization
         if (!lockedProject.isActive) {
           throw new ForbiddenError('Project is archived and cannot be modified');
         }

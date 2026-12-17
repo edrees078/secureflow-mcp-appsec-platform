@@ -4,12 +4,14 @@ import dotenv from 'dotenv';
 import { DatabaseManager } from '../../src/db/database-manager.js';
 import {
   FindingService,
+  ProjectService,
   ActorContext,
 } from '../../src/index.js';
 import { TaskService } from '../../src/services/task-service.js';
 import { validateTestDatabaseUrl } from './gate3b-repositories.integration.js';
 import {
   ConcurrencyConflictError,
+  DomainValidationError,
   EntityNotFoundError,
   ForbiddenError,
   InvalidStateTransitionError,
@@ -1378,6 +1380,122 @@ export async function runGate3dTaskServiceIntegrationTests(): Promise<{
     recordPass(
       'Scenario 16: Concurrent Membership Revocation — Mutation Lock Precedence (Race Outcome B)',
       'Mutation acquired Level 2 lock first and committed cleanly; concurrent revocation safely serialized after mutation committed',
+    );
+
+    // ========================================================================
+    // Scenario 17: 7C.2 Security Remediation (SF-7C1-01, SF-7C1-02, SF-7C1-03)
+    // ========================================================================
+    const projectService = new ProjectService(dbManager);
+    const adminActor17 = new ActorContext({
+      id: adminUser.id,
+      globalRole: 'ADMIN',
+      isActive: true,
+      memberships: [],
+    });
+
+    // 17a. SF-7C1-01: Submit remediation on finding12, then verify updateTaskNotes fails with 422
+    // and leaves PostgreSQL remediation_tasks.notes unchanged.
+    const submittedFinding17 = await findingService.submitRemediation(dev1Actor, finding12.id, {
+      expectedVersion: assignedFinding12.version,
+      notes: 'Immutable submitted notes for SF-7C1-01',
+    });
+
+    let sf7c101Caught = false;
+    try {
+      await taskService.updateTaskNotes(dev1Actor, task12.id, {
+        notes: 'Unauthorized post-submission mutation',
+      });
+    } catch (err) {
+      if (err instanceof InvalidStateTransitionError) {
+        sf7c101Caught = true;
+      }
+    }
+    if (!sf7c101Caught) {
+      throw new Error('SF-7C1-01 failed: updateTaskNotes succeeded on SUBMITTED task!');
+    }
+    const dbTaskAfterSubmit = await prisma.remediationTask.findUniqueOrThrow({
+      where: { id: task12.id },
+    });
+    if (dbTaskAfterSubmit.notes !== 'Immutable submitted notes for SF-7C1-01') {
+      throw new Error(`SF-7C1-01 DB integrity failed: notes mutated to '${dbTaskAfterSubmit.notes}'`);
+    }
+
+    // 17b. SF-7C1-02: Unassigned project Developer calling verifyFinding with wrong expectedVersion
+    // must receive 403 ForbiddenError (NOT 409 ConcurrencyConflictError leaking finding version).
+    let sf7c102VerifyCaught = false;
+    try {
+      await findingService.verifyFinding(dev2Actor, finding12.id, {
+        expectedVersion: 999,
+        outcome: 'VERIFIED',
+      });
+    } catch (err) {
+      if (err instanceof ForbiddenError && !err.message.includes('version')) {
+        sf7c102VerifyCaught = true;
+      }
+    }
+    if (!sf7c102VerifyCaught) {
+      throw new Error('SF-7C1-02 failed: verifyFinding did not fail closed with 403 before OCC!');
+    }
+
+    // 17c. SF-7C1-02: Project Developer calling assignFinding with unknown assignee UUID
+    // must receive 403 ForbiddenError (caller role denial, not assignee account existence oracle).
+    let sf7c102AssignCaught = false;
+    try {
+      await findingService.assignFinding(dev2Actor, finding12.id, {
+        expectedVersion: submittedFinding17.version,
+        assignedToId: '99999999-9999-4999-8999-999999999999',
+        taskDescription: 'Unauthorized assign probe',
+      });
+    } catch (err) {
+      if (err instanceof ForbiddenError && !/Assignee account/i.test(err.message)) {
+        sf7c102AssignCaught = true;
+      }
+    }
+    if (!sf7c102AssignCaught) {
+      throw new Error('SF-7C1-02 failed: assignFinding leaked assignee existence before caller authz!');
+    }
+
+    // 17d. SF-7C1-03: ProjectService.addMember rejects global/project role mismatch in PostgreSQL.
+    const mismatchProject = await prisma.project.create({
+      data: {
+        name: 'Gate 3D4 SF-7C1-03 Role Consistency Project',
+        slug: `gate3d4-role-consistency-${Date.now()}`,
+        description: 'Verifies global/project role match',
+        isActive: true,
+        createdById: adminUser.id,
+      },
+    });
+    createdProjectIds.push(mismatchProject.id);
+
+    let sf7c103Caught = false;
+    try {
+      await projectService.addMember(adminActor17, mismatchProject.id, {
+        userId: dev1User.id,
+        role: 'ANALYST',
+      });
+    } catch (err) {
+      if (err instanceof DomainValidationError) {
+        sf7c103Caught = true;
+      }
+    }
+    if (!sf7c103Caught) {
+      throw new Error('SF-7C1-03 failed: addMember allowed DEVELOPER user to be added as ANALYST!');
+    }
+    const mismatchMembership = await prisma.projectMember.findUnique({
+      where: {
+        projectId_userId: {
+          projectId: mismatchProject.id,
+          userId: dev1User.id,
+        },
+      },
+    });
+    if (mismatchMembership !== null) {
+      throw new Error('SF-7C1-03 DB integrity failed: mismatched membership row was persisted!');
+    }
+
+    recordPass(
+      'Scenario 17: 7C.2 Security Remediation (SF-7C1-01, SF-7C1-02, SF-7C1-03)',
+      'PostgreSQL verified post-submission note immutability, pre-auth verify/assign oracle elimination, and strict global/project role alignment',
     );
 
   } finally {

@@ -1410,4 +1410,126 @@ describe('Phase 6 (P6-04 to P6-08) — Read-Only MCP Tools, Zod Validation, Logg
       await mcpInstance.close();
     }
   });
+
+  it('SF-7C1-03: MCP read-only tools fail closed when global/project role is mismatched (real domain FindingPolicy parity)', async () => {
+    const { FindingPolicy, TaskPolicy } = await import('@secureflow/domain');
+    const mismatchedAnalyst = new ActorContext({
+      id: ANALYST_A_USER_ID,
+      globalRole: 'ANALYST',
+      isActive: true,
+      memberships: [{ projectId: PROJECT_A_ID, role: 'DEVELOPER' }],
+    });
+
+    const policyBackedFindingService: IFindingService = {
+      ...mockFindingService,
+      getFinding: vi.fn().mockImplementation(async (actor: ActorContext, findingId: string) => {
+        const finding = findingsStore.get(findingId);
+        if (!finding || finding.isDeleted) {
+          throw new EntityNotFoundError('Finding not found');
+        }
+        FindingPolicy.authorize(actor, 'view', { finding, projectId: finding.projectId });
+        return finding;
+      }),
+    };
+
+    const policyBackedTaskService: ITaskService = {
+      ...mockTaskService,
+      getTaskByFindingId: vi.fn().mockImplementation(async (actor: ActorContext, findingId: string) => {
+        const finding = await policyBackedFindingService.getFinding(actor, findingId);
+        const tasks = allTasksByFindingId.get(finding.id) ?? [];
+        const activeTask = tasks.find((t) => ['PENDING', 'IN_PROGRESS', 'SUBMITTED'].includes(t.status)) ?? null;
+        if (!activeTask) return null;
+        TaskPolicy.authorize(actor, 'view', { projectId: finding.projectId, task: activeTask });
+        return activeTask;
+      }),
+    };
+
+    const mismatchedAuthService: IAuthService = {
+      ...mockAuthService,
+      resolveMcpTokenActor: vi.fn().mockResolvedValue({
+        actor: mismatchedAnalyst,
+        user: {
+          id: ANALYST_A_USER_ID,
+          sub: SUB_ANALYST_A,
+          email: 'analyst@secureflow.local',
+          displayName: 'Mismatched Analyst',
+          globalRole: 'ANALYST',
+          isActive: true,
+        },
+      }),
+    };
+
+    const config = createTestMcpConfig();
+    const verifier = new McpJwtTokenVerifier({ config, jwks: localJwks });
+    const mcpInstance = createMcpApp(
+      {
+        authService: mismatchedAuthService,
+        findingService: policyBackedFindingService,
+        taskService: policyBackedTaskService,
+      },
+      { config, verifier },
+    );
+
+    try {
+      const analystToken = await mintToken(SUB_ANALYST_A);
+
+      const detailsRes = await request(mcpInstance.app)
+        .post('/mcp')
+        .set('Host', '127.0.0.1:3001')
+        .set('Authorization', `Bearer ${analystToken}`)
+        .set('Content-Type', 'application/json')
+        .set('Accept', 'application/json, text/event-stream')
+        .set('MCP-Protocol-Version', '2026-07-28')
+        .set('Mcp-Method', 'tools/call')
+        .set('Mcp-Name', MCP_TOOL_NAMES.GET_FINDING_DETAILS)
+        .send({
+          jsonrpc: '2.0',
+          id: 901,
+          method: 'tools/call',
+          params: {
+            name: MCP_TOOL_NAMES.GET_FINDING_DETAILS,
+            arguments: { findingId: FINDING_A1_ASSIGNED_DEV1_ID },
+            _meta: {
+              'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+              'io.modelcontextprotocol/clientInfo': { name: 'sf-7c2-test', version: '1.0' },
+              'io.modelcontextprotocol/clientCapabilities': {},
+            },
+          },
+        });
+
+      expect(detailsRes.status).toBe(200);
+      expect(detailsRes.body.result.isError).toBe(true);
+      expect(JSON.parse(detailsRes.body.result.content[0].text).error.code).toBe('RESOURCE_NOT_FOUND');
+
+      const summaryRes = await request(mcpInstance.app)
+        .post('/mcp')
+        .set('Host', '127.0.0.1:3001')
+        .set('Authorization', `Bearer ${analystToken}`)
+        .set('Content-Type', 'application/json')
+        .set('Accept', 'application/json, text/event-stream')
+        .set('MCP-Protocol-Version', '2026-07-28')
+        .set('Mcp-Method', 'tools/call')
+        .set('Mcp-Name', MCP_TOOL_NAMES.GET_REMEDIATION_SUMMARY)
+        .send({
+          jsonrpc: '2.0',
+          id: 902,
+          method: 'tools/call',
+          params: {
+            name: MCP_TOOL_NAMES.GET_REMEDIATION_SUMMARY,
+            arguments: { findingId: FINDING_A1_ASSIGNED_DEV1_ID },
+            _meta: {
+              'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+              'io.modelcontextprotocol/clientInfo': { name: 'sf-7c2-test', version: '1.0' },
+              'io.modelcontextprotocol/clientCapabilities': {},
+            },
+          },
+        });
+
+      expect(summaryRes.status).toBe(200);
+      expect(summaryRes.body.result.isError).toBe(true);
+      expect(JSON.parse(summaryRes.body.result.content[0].text).error.code).toBe('RESOURCE_NOT_FOUND');
+    } finally {
+      await mcpInstance.close();
+    }
+  });
 });

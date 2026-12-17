@@ -104,11 +104,11 @@ describe('Gate 3D.2 — Transactional ProjectService (Unit Tests)', () => {
           memberships: [],
         });
       }),
-      lockUser: vi.fn().mockResolvedValue({
-        id: '00000000-0000-0000-0000-000000000001',
+      lockUser: vi.fn().mockImplementation(async (id: string) => ({
+        id,
         isActive: true,
-        globalRole: 'ADMIN',
-      } as UserAuthEntity),
+        globalRole: id === '00000000-0000-0000-0000-000000000001' ? 'ADMIN' : 'DEVELOPER',
+      } as UserAuthEntity)),
       lockUsers: vi.fn().mockImplementation(async (userIds: string[], mode?: 'SHARE' | 'UPDATE') => {
         const map = new Map<string, UserAuthEntity>();
         for (const id of userIds) {
@@ -544,7 +544,11 @@ describe('Gate 3D.2 — Transactional ProjectService (Unit Tests)', () => {
 
     it('addMember throws 400 PROJECT_ARCHIVED if project is inactive', async () => {
       const admin = createTestAdminActor();
-      (mockUserRepo.lockUser as ReturnType<typeof vi.fn>).mockResolvedValue({ id: 'user', isActive: true, globalRole: 'ADMIN' });
+      (mockUserRepo.lockUser as ReturnType<typeof vi.fn>).mockImplementation(async (id: string) => ({
+        id,
+        isActive: true,
+        globalRole: id === admin.id ? 'ADMIN' : 'DEVELOPER',
+      }));
       (mockProjectRepo.lockProject as ReturnType<typeof vi.fn>).mockResolvedValue({ id: projectId, isActive: false });
 
       await expect(service.addMember(admin, projectId, { userId: targetUserId, role: 'DEVELOPER' }))
@@ -557,7 +561,11 @@ describe('Gate 3D.2 — Transactional ProjectService (Unit Tests)', () => {
 
     it('addMember throws 409 MEMBER_ALREADY_EXISTS if user is already a member', async () => {
       const admin = createTestAdminActor();
-      (mockUserRepo.lockUser as ReturnType<typeof vi.fn>).mockResolvedValue({ id: 'user', isActive: true, globalRole: 'ADMIN' });
+      (mockUserRepo.lockUser as ReturnType<typeof vi.fn>).mockImplementation(async (id: string) => ({
+        id,
+        isActive: true,
+        globalRole: id === admin.id ? 'ADMIN' : 'DEVELOPER',
+      }));
       (mockProjectRepo.lockProject as ReturnType<typeof vi.fn>).mockResolvedValue({ id: projectId, isActive: true });
       (mockProjectRepo.lockMember as ReturnType<typeof vi.fn>).mockResolvedValue({ id: 'existing-member', role: 'DEVELOPER' });
 
@@ -566,6 +574,31 @@ describe('Gate 3D.2 — Transactional ProjectService (Unit Tests)', () => {
           code: 'MEMBER_ALREADY_EXISTS',
           statusCode: 409,
         }));
+      expect(mockProjectRepo.addMember).not.toHaveBeenCalled();
+    });
+
+    it('SF-7C1-03: addMember rejects global/project role mismatch (DEVELOPER as ANALYST, ANALYST as DEVELOPER, ADMIN as member)', async () => {
+      const admin = createTestAdminActor();
+      (mockProjectRepo.lockProject as ReturnType<typeof vi.fn>).mockResolvedValue({ id: projectId, isActive: true });
+
+      for (const [globalRole, projectRole] of [
+        ['DEVELOPER', 'ANALYST'],
+        ['ANALYST', 'DEVELOPER'],
+        ['ADMIN', 'DEVELOPER'],
+        ['ADMIN', 'ANALYST'],
+      ] as const) {
+        (mockUserRepo.lockUser as ReturnType<typeof vi.fn>).mockImplementation(async (id: string) => ({
+          id,
+          isActive: true,
+          globalRole: id === admin.id ? 'ADMIN' : globalRole,
+        }));
+
+        await expect(service.addMember(admin, projectId, { userId: targetUserId, role: projectRole }))
+          .rejects.toThrow(expect.objectContaining({
+            code: 'VALIDATION_ERROR',
+            statusCode: 400,
+          }));
+      }
       expect(mockProjectRepo.addMember).not.toHaveBeenCalled();
     });
 

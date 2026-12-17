@@ -745,6 +745,225 @@ describe('Gate 3D.4 — TaskService & FindingService Assignment/Remediation/Veri
 
         await expect(taskService.updateTaskNotes(dev2, taskId, { notes: 'Note' })).rejects.toThrow(ForbiddenError);
       });
+
+      it('SF-7C1-01: rejects updateTaskNotes when task is SUBMITTED, VERIFIED, or REJECTED without mutating task', async () => {
+        const dev = createTestDeveloperActor(projectId, { id: dev1Id });
+        const mockProject = { id: projectId, isActive: true };
+        const mockFinding: FindingEntity = {
+          id: findingId,
+          projectId,
+          title: 'XSS flaw',
+          description: 'Stored XSS',
+          severity: 'HIGH',
+          category: 'XSS',
+          cvssScore: 7.5,
+          status: 'IN_PROGRESS',
+          createdById: analystId,
+          assignedToId: dev1Id,
+          dueDate: null,
+          isDeleted: false,
+          version: 3,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        };
+
+        for (const terminalStatus of ['SUBMITTED', 'VERIFIED', 'REJECTED'] as const) {
+          const mockTask: RemediationTaskEntity = {
+            id: taskId,
+            findingId,
+            assignedToId: dev1Id,
+            assignedById: analystId,
+            description: 'Fix XSS',
+            notes: 'immutable notes',
+            status: terminalStatus,
+            dueDate: null,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          };
+          (mockTaskRepo.findById as ReturnType<typeof vi.fn>).mockResolvedValue(mockTask);
+          (mockFindingRepo.findById as ReturnType<typeof vi.fn>).mockResolvedValue(mockFinding);
+          (mockProjectRepo.lockProject as ReturnType<typeof vi.fn>).mockResolvedValue(mockProject);
+          (mockProjectRepo.lockMember as ReturnType<typeof vi.fn>).mockResolvedValue({
+            projectId,
+            userId: dev1Id,
+            role: 'DEVELOPER',
+            addedById: analystId,
+            createdAt: new Date(),
+          });
+          (mockFindingRepo.lockFinding as ReturnType<typeof vi.fn>).mockResolvedValue(mockFinding);
+          (mockTaskRepo.lockTask as ReturnType<typeof vi.fn>).mockResolvedValue(mockTask);
+
+          await expect(
+            taskService.updateTaskNotes(dev, taskId, { notes: 'tampered after submission' }),
+          ).rejects.toThrow(InvalidStateTransitionError);
+        }
+        expect(mockTaskRepo.updateNotes).not.toHaveBeenCalled();
+      });
+
+      it('SF-7C1-01: rejects updateTaskNotes when parent finding is CLOSED/VERIFIED/READY_FOR_REVIEW; allows PENDING task on IN_PROGRESS finding', async () => {
+        const dev = createTestDeveloperActor(projectId, { id: dev1Id });
+        const mockProject = { id: projectId, isActive: true };
+        const mockTask: RemediationTaskEntity = {
+          id: taskId,
+          findingId,
+          assignedToId: dev1Id,
+          assignedById: analystId,
+          description: 'Fix XSS (reassigned)',
+          notes: 'initial',
+          status: 'PENDING',
+          dueDate: null,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        };
+
+        (mockTaskRepo.findById as ReturnType<typeof vi.fn>).mockResolvedValue(mockTask);
+        (mockProjectRepo.lockProject as ReturnType<typeof vi.fn>).mockResolvedValue(mockProject);
+        (mockProjectRepo.lockMember as ReturnType<typeof vi.fn>).mockResolvedValue({
+          projectId,
+          userId: dev1Id,
+          role: 'DEVELOPER',
+          addedById: analystId,
+          createdAt: new Date(),
+        });
+        (mockTaskRepo.lockTask as ReturnType<typeof vi.fn>).mockResolvedValue(mockTask);
+
+        for (const nonActiveFindingStatus of ['READY_FOR_REVIEW', 'VERIFIED', 'CLOSED', 'REOPENED'] as const) {
+          const finding = {
+            id: findingId,
+            projectId,
+            title: 'XSS flaw',
+            description: 'Stored XSS',
+            severity: 'HIGH',
+            category: 'XSS',
+            cvssScore: 7.5,
+            status: nonActiveFindingStatus,
+            createdById: analystId,
+            assignedToId: dev1Id,
+            dueDate: null,
+            isDeleted: false,
+            version: 4,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          } as FindingEntity;
+          (mockFindingRepo.findById as ReturnType<typeof vi.fn>).mockResolvedValue(finding);
+          (mockFindingRepo.lockFinding as ReturnType<typeof vi.fn>).mockResolvedValue(finding);
+
+          await expect(
+            taskService.updateTaskNotes(dev, taskId, { notes: 'should fail' }),
+          ).rejects.toThrow(InvalidStateTransitionError);
+        }
+        expect(mockTaskRepo.updateNotes).not.toHaveBeenCalled();
+
+        // Legitimate reassigned PENDING task on IN_PROGRESS finding succeeds
+        const activeFinding = {
+          id: findingId,
+          projectId,
+          title: 'XSS flaw',
+          description: 'Stored XSS',
+          severity: 'HIGH',
+          category: 'XSS',
+          cvssScore: 7.5,
+          status: 'IN_PROGRESS',
+          createdById: analystId,
+          assignedToId: dev1Id,
+          dueDate: null,
+          isDeleted: false,
+          version: 5,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        } as FindingEntity;
+        (mockFindingRepo.findById as ReturnType<typeof vi.fn>).mockResolvedValue(activeFinding);
+        (mockFindingRepo.lockFinding as ReturnType<typeof vi.fn>).mockResolvedValue(activeFinding);
+        (mockTaskRepo.updateNotes as ReturnType<typeof vi.fn>).mockResolvedValue({
+          ...mockTask,
+          notes: 'legitimate reassigned notes',
+        });
+
+        const updated = await taskService.updateTaskNotes(dev, taskId, {
+          notes: 'legitimate reassigned notes',
+        });
+        expect(updated.notes).toBe('legitimate reassigned notes');
+      });
+
+      it('SF-7C1-02: verifyFinding denies unassigned project Developer with 403 before OCC/status/task checks (no version leak)', async () => {
+        const dev2 = createTestDeveloperActor(projectId, { id: dev2Id });
+        const mockFinding: FindingEntity = {
+          id: findingId,
+          projectId,
+          title: 'XSS flaw',
+          description: 'Stored XSS',
+          severity: 'HIGH',
+          category: 'XSS',
+          cvssScore: 7.5,
+          status: 'IN_PROGRESS',
+          createdById: analystId,
+          assignedToId: dev1Id,
+          dueDate: null,
+          isDeleted: false,
+          version: 7,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        };
+        (mockFindingRepo.findById as ReturnType<typeof vi.fn>).mockResolvedValue(mockFinding);
+        (mockProjectRepo.lockProject as ReturnType<typeof vi.fn>).mockResolvedValue({ id: projectId, isActive: true });
+        (mockProjectRepo.lockMember as ReturnType<typeof vi.fn>).mockResolvedValue({
+          projectId,
+          userId: dev2Id,
+          role: 'DEVELOPER',
+          addedById: analystId,
+          createdAt: new Date(),
+        });
+
+        await expect(
+          findingService.verifyFinding(dev2, findingId, {
+            outcome: 'VERIFIED',
+            expectedVersion: 1, // intentionally wrong version
+          }),
+        ).rejects.toThrow(ForbiddenError);
+        expect(mockTaskRepo.lockActiveTaskByFindingId).not.toHaveBeenCalled();
+      });
+
+      it('SF-7C1-02: assignFinding denies project Developer with 403 before revealing target assignee account/membership existence', async () => {
+        const dev2 = createTestDeveloperActor(projectId, { id: dev2Id });
+        const unknownAssigneeId = '99999999-9999-4999-8999-999999999999';
+        const mockFinding: FindingEntity = {
+          id: findingId,
+          projectId,
+          title: 'XSS flaw',
+          description: 'Stored XSS',
+          severity: 'HIGH',
+          category: 'XSS',
+          cvssScore: 7.5,
+          status: 'TRIAGED',
+          createdById: analystId,
+          assignedToId: null,
+          dueDate: null,
+          isDeleted: false,
+          version: 2,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        };
+        (mockFindingRepo.findById as ReturnType<typeof vi.fn>).mockResolvedValue(mockFinding);
+        (mockUserRepo.lockUsers as ReturnType<typeof vi.fn>).mockResolvedValue(
+          new Map([[dev2Id, { id: dev2Id, isActive: true, globalRole: 'DEVELOPER' }]]),
+        );
+        (mockProjectRepo.lockProject as ReturnType<typeof vi.fn>).mockResolvedValue({ id: projectId, isActive: true });
+        (mockProjectRepo.lockMember as ReturnType<typeof vi.fn>).mockResolvedValue({
+          projectId,
+          userId: dev2Id,
+          role: 'DEVELOPER',
+          addedById: analystId,
+          createdAt: new Date(),
+        });
+
+        await expect(
+          findingService.assignFinding(dev2, findingId, {
+            assignedToId: unknownAssigneeId,
+            taskDescription: 'Attempt probe',
+            expectedVersion: 2,
+          }),
+        ).rejects.toThrow(/Developer cannot execute 'assign' on finding/);
+      });
     });
   });
 
@@ -1225,6 +1444,10 @@ describe('Gate 3D.4 — TaskService & FindingService Assignment/Remediation/Veri
         };
 
         (mockFindingRepo.findById as ReturnType<typeof vi.fn>).mockResolvedValue(mockFinding);
+        (mockProjectRepo.lockProject as ReturnType<typeof vi.fn>).mockResolvedValue({ id: projectId, isActive: true });
+        (mockProjectRepo.lockMember as ReturnType<typeof vi.fn>).mockImplementation((_pid: string, uid: string) =>
+          Promise.resolve(uid === analystId ? { id: 'pm-a', projectId, userId: analystId, role: 'ANALYST' } : null),
+        );
         (mockUserRepo.lockUsers as ReturnType<typeof vi.fn>).mockImplementation((userIds: string[]) => {
           const map = new Map<string, UserAuthEntity>();
           for (const id of userIds) {

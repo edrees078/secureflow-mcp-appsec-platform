@@ -132,14 +132,26 @@ export class FindingPolicy {
           };
         }
 
-        // Analysts see all findings in their projects
+        // SF-7C1-03: Analysts see all findings only in projects where they hold ANALYST project role
         if (actor.isAnalyst()) {
-          return { allowed: true };
+          if (actor.hasProjectRole(projectId, 'ANALYST')) {
+            return { allowed: true };
+          }
+          // Fail-closed / existence hiding for mismatched project role
+          return {
+            allowed: false,
+            httpStatus: 404,
+            errorCode: 'RESOURCE_NOT_FOUND',
+            reason: 'Finding not found',
+          };
         }
 
-        // OLI-2 & NEG-01: Developer may only read findings assigned to them
+        // OLI-2 & NEG-01: Developer may only read findings assigned to them in projects where they hold DEVELOPER role
         if (actor.isDeveloper()) {
-          if (context.finding?.assignedToId === actor.id) {
+          if (
+            actor.hasProjectRole(projectId, 'DEVELOPER') &&
+            context.finding?.assignedToId === actor.id
+          ) {
             return { allowed: true };
           }
           // Existence hiding: unassigned finding returns 404 Not Found to developer
