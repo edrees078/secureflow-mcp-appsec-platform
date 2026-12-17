@@ -1498,6 +1498,51 @@ export async function runGate3dTaskServiceIntegrationTests(): Promise<{
       'PostgreSQL verified post-submission note immutability, pre-auth verify/assign oracle elimination, and strict global/project role alignment',
     );
 
+    // ========================================================================
+    // Scenario 18: T-I06 Single-Query Scoped Task Lookup (findByIdScoped)
+    // ========================================================================
+    // Authorized assigned Developer and project Analyst can read task12 via single scoped JOIN
+    const dev1TaskRead = await taskService.getTask(dev1Actor, task12.id);
+    if (dev1TaskRead.id !== task12.id) {
+      throw new Error('T-I06 failed: assigned Developer could not read own task via scoped query');
+    }
+    const analystTaskRead = await taskService.getTask(analystActor, task12.id);
+    if (analystTaskRead.id !== task12.id) {
+      throw new Error('T-I06 failed: project Analyst could not read project task via scoped query');
+    }
+    const adminTaskRead = await taskService.getTask(adminActor17, task12.id);
+    if (adminTaskRead.id !== task12.id) {
+      throw new Error('T-I06 failed: Admin could not read task via scoped query');
+    }
+
+    // Unassigned project Developer (dev2) and nonexistent UUID both fail with identical 404 EntityNotFoundError
+    let unassignedErrMsg = '';
+    try {
+      await taskService.getTask(dev2Actor, task12.id);
+    } catch (err) {
+      if (err instanceof EntityNotFoundError) {
+        unassignedErrMsg = err.message;
+      }
+    }
+    let nonexistentErrMsg = '';
+    try {
+      await taskService.getTask(dev2Actor, '99999999-9999-4999-8999-999999999999');
+    } catch (err) {
+      if (err instanceof EntityNotFoundError) {
+        nonexistentErrMsg = err.message;
+      }
+    }
+    if (!unassignedErrMsg || unassignedErrMsg !== nonexistentErrMsg) {
+      throw new Error(
+        `T-I06 failed: expected identical EntityNotFoundError, got '${unassignedErrMsg}' vs '${nonexistentErrMsg}'`,
+      );
+    }
+
+    recordPass(
+      'Scenario 18: T-I06 Single-Query Scoped Task Lookup (findByIdScoped)',
+      'Verified Admin/Analyst/assigned-Developer reads succeed and unassigned/nonexistent task lookups return identical 404 via single scoped JOIN',
+    );
+
   } finally {
     // Teardown: Safely remove only created synthetic test rows in reverse foreign key order
     const prisma = dbManager.getPrismaClient();

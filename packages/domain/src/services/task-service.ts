@@ -142,6 +142,22 @@ export class TaskService implements ITaskService {
       const repos = this.getRepos();
       const freshActor = await this.getAuthoritativeActor(actor, repos.userRepo);
 
+      // T-I06: Execute a single authorization-scoped JOIN query when supported by the repository
+      // so existing-unauthorized and nonexistent task lookups take the same single-query path
+      // without fetching unauthorized task records into application memory.
+      if (repos.taskRepo.findByIdScoped) {
+        const scope = deriveFindingQueryScope(freshActor);
+        const scoped = await repos.taskRepo.findByIdScoped(taskId, scope);
+        if (!scoped) {
+          throw new EntityNotFoundError('Remediation task not found');
+        }
+        TaskPolicy.authorize(freshActor, 'view', {
+          projectId: scoped.projectId,
+          task: scoped.task,
+        });
+        return scoped.task;
+      }
+
       const task = await repos.taskRepo.findById(taskId);
       if (!task) {
         throw new EntityNotFoundError('Remediation task not found');

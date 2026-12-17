@@ -964,6 +964,58 @@ describe('Gate 3D.4 — TaskService & FindingService Assignment/Remediation/Veri
           }),
         ).rejects.toThrow(/Developer cannot execute 'assign' on finding/);
       });
+
+      it('T-I06: getTask uses single authorization-scoped findByIdScoped query without invoking findingRepo.findById', async () => {
+        const dev1 = createTestDeveloperActor(projectId, { id: dev1Id });
+        const dev2 = createTestDeveloperActor(projectId, { id: dev2Id });
+        const mockTask: RemediationTaskEntity = {
+          id: taskId,
+          findingId,
+          assignedToId: dev1Id,
+          assignedById: analystId,
+          description: 'Scoped lookup task',
+          notes: null,
+          status: 'PENDING',
+          dueDate: null,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        };
+
+        const findByIdScoped = vi.fn().mockImplementation(async (id: string, scope: { assignedToUserId?: string; accessibleProjectIds?: string[] }) => {
+          if (id === taskId && scope.accessibleProjectIds?.includes(projectId) && scope.assignedToUserId === dev1Id) {
+            return { task: mockTask, projectId };
+          }
+          return null;
+        });
+
+        const findAuthoritativeUser = vi.fn().mockImplementation(async (id: string) => ({
+          id,
+          globalRole: 'DEVELOPER' as const,
+          isActive: true,
+          memberships: [{ projectId, role: 'DEVELOPER' as const }],
+        }));
+
+        const scopedTaskService = createTestTaskService({
+          userRepo: { ...mockUserRepo, findAuthoritativeUser },
+          projectRepo: mockProjectRepo,
+          findingRepo: mockFindingRepo,
+          taskRepo: { ...mockTaskRepo, findByIdScoped },
+          auditRepo: mockAuditRepo,
+        });
+
+        // Authorized assigned Developer succeeds via single scoped query
+        const res = await scopedTaskService.getTask(dev1, taskId);
+        expect(res.id).toBe(taskId);
+        expect(findByIdScoped).toHaveBeenCalledWith(
+          taskId,
+          expect.objectContaining({ accessibleProjectIds: [projectId], assignedToUserId: dev1Id }),
+        );
+        expect(mockFindingRepo.findById).not.toHaveBeenCalled();
+
+        // Unauthorized Developer gets identical 404 EntityNotFoundError without extra finding lookup
+        await expect(scopedTaskService.getTask(dev2, taskId)).rejects.toThrow(EntityNotFoundError);
+        expect(mockFindingRepo.findById).not.toHaveBeenCalled();
+      });
     });
   });
 
