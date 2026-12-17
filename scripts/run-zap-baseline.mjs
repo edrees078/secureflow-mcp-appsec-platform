@@ -29,6 +29,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { evaluateZapPolicy } from './evaluate-zap-policy.mjs';
+import { provisionLeastPrivilegeAppRole } from './provision-app-db-role.mjs';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..');
@@ -161,7 +162,7 @@ export function createSecretRedactor() {
       .replace(/postgres(?:ql)?:\/\/[^:\s"']+:[^@\s"']+@/gi, 'postgresql://[REDACTED]:[REDACTED]@')
       .replace(/eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, '[REDACTED_JWT]')
       .replace(
-        /(ANALYST_PASSWORD|ZAP_POSTGRES_PASSWORD|ZAP_KEYCLOAK_ADMIN_PASSWORD|ZAP_OIDC_CLIENT_SECRET|ZAP_KEYCLOAK_ADMIN_USER_PASSWORD|ZAP_KEYCLOAK_ANALYST_USER_PASSWORD|ZAP_KEYCLOAK_DEV_USER_PASSWORD|DATABASE_URL)\s*=\s*[^\s"';]+/gi,
+        /(ANALYST_PASSWORD|ZAP_POSTGRES_PASSWORD|ZAP_APP_DB_PASSWORD|ZAP_KEYCLOAK_ADMIN_PASSWORD|ZAP_OIDC_CLIENT_SECRET|ZAP_KEYCLOAK_ADMIN_USER_PASSWORD|ZAP_KEYCLOAK_ANALYST_USER_PASSWORD|ZAP_KEYCLOAK_DEV_USER_PASSWORD|DATABASE_URL)\s*=\s*[^\s"';]+/gi,
         '$1=[REDACTED_SECRET]',
       );
   }
@@ -1201,6 +1202,8 @@ async function main() {
   const zapPgPort = '15433';
   const zapPgUser = 'zap_assessment';
   const zapPgPass = randomSecret(16);
+  const zapAppDbUser = 'secureflow_app';
+  const zapAppDbPass = randomSecret(16);
   const zapDbName = 'secureflow_zap_test';
   const zapDbUrl = `postgresql://${zapPgUser}:${zapPgPass}@127.0.0.1:${zapPgPort}/${zapDbName}?schema=public`;
 
@@ -1213,6 +1216,7 @@ async function main() {
   // Register all generated runtime secrets for mandatory redaction across logs, errors, and reports
   for (const secret of [
     zapPgPass,
+    zapAppDbPass,
     zapDbUrl,
     kcAdminPass,
     oidcClientSecret,
@@ -1227,6 +1231,8 @@ async function main() {
     ZAP_POSTGRES_PORT: zapPgPort,
     ZAP_POSTGRES_USER: zapPgUser,
     ZAP_POSTGRES_PASSWORD: zapPgPass,
+    ZAP_APP_DB_USER: zapAppDbUser,
+    ZAP_APP_DB_PASSWORD: zapAppDbPass,
     ZAP_POSTGRES_DB: zapDbName,
     ZAP_KEYCLOAK_ADMIN_USER: 'zap-kc-admin',
     ZAP_KEYCLOAK_ADMIN_PASSWORD: kcAdminPass,
@@ -1290,7 +1296,12 @@ async function main() {
       redactor,
     });
     await seedDisposableDatabase(zapDbUrl);
-    console.log('✅ Verified disposable database secureflow_zap_test and seeded synthetic fixtures.');
+    await provisionLeastPrivilegeAppRole({
+      adminDatabaseUrl: zapDbUrl,
+      appRoleName: zapAppDbUser,
+      appPassword: zapAppDbPass,
+    });
+    console.log('✅ Verified disposable database secureflow_zap_test, seeded synthetic fixtures, and provisioned least-privilege runtime role.');
 
     console.log('=== [3/8] Starting isolated Keycloak, REST API, MCP Server, and hardened Web server ===');
     runCommand(

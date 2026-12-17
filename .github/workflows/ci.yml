@@ -121,6 +121,7 @@ jobs:
       - name: Generate Ephemeral CI Infrastructure Credentials
         run: |
           PG_PASS="sfci_$(openssl rand -hex 24)"
+          APP_DB_PASS="sfci_$(openssl rand -hex 24)"
           KC_ADMIN_PASS="sfci_$(openssl rand -hex 24)"
           BFF_SECRET="sfci_$(openssl rand -hex 24)"
           KC_DEV_ADMIN_PASS="sfci_$(openssl rand -hex 24)"
@@ -128,6 +129,7 @@ jobs:
           KC_DEV_DEVELOPER_PASS="sfci_$(openssl rand -hex 24)"
 
           echo "::add-mask::${PG_PASS}"
+          echo "::add-mask::${APP_DB_PASS}"
           echo "::add-mask::${KC_ADMIN_PASS}"
           echo "::add-mask::${BFF_SECRET}"
           echo "::add-mask::${KC_DEV_ADMIN_PASS}"
@@ -141,6 +143,10 @@ jobs:
             echo "POSTGRES_PORT=5433"
             echo "DATABASE_URL=postgresql://secureflow:${PG_PASS}@127.0.0.1:5433/secureflow_dev?schema=public"
             echo "TEST_DATABASE_URL=postgresql://secureflow:${PG_PASS}@127.0.0.1:5433/secureflow_test?schema=public"
+            echo "APP_DB_USER=secureflow_app"
+            echo "APP_DB_PASSWORD=${APP_DB_PASS}"
+            echo "APP_DATABASE_URL=postgresql://secureflow_app:${APP_DB_PASS}@127.0.0.1:5433/secureflow_dev?schema=public"
+            echo "APP_TEST_DATABASE_URL=postgresql://secureflow_app:${APP_DB_PASS}@127.0.0.1:5433/secureflow_test?schema=public"
             echo "KEYCLOAK_PORT=8080"
             echo "KEYCLOAK_ADMIN_USER=ci_kc_admin"
             echo "KEYCLOAK_ADMIN_PASSWORD=${KC_ADMIN_PASS}"
@@ -197,6 +203,8 @@ jobs:
         run: |
           pnpm --filter @secureflow/domain exec prisma migrate deploy
           DATABASE_URL="${TEST_DATABASE_URL}" pnpm --filter @secureflow/domain exec prisma migrate deploy
+          ADMIN_DATABASE_URL="${DATABASE_URL}" node scripts/provision-app-db-role.mjs
+          ADMIN_DATABASE_URL="${TEST_DATABASE_URL}" node scripts/provision-app-db-role.mjs
 
       - name: Seed Deterministic Base Test Fixtures (secureflow_test)
         run: pnpm run db:seed:test
@@ -215,6 +223,7 @@ jobs:
           pnpm run db:test:closure
           pnpm run db:test:acceptance
           pnpm run db:test:auth
+          pnpm run db:test:audit-immutability
 
       - name: Run Express API PostgreSQL 17 Integration Suites
         run: pnpm run db:test:api

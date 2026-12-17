@@ -88,7 +88,7 @@ services:
       PORT: "13000"
       LOG_LEVEL: warn
       CORS_ORIGIN: http://zap-web:14173
-      DATABASE_URL: postgresql://${ZAP_POSTGRES_USER:?ZAP_POSTGRES_USER must be set}:${ZAP_POSTGRES_PASSWORD:?ZAP_POSTGRES_PASSWORD must be set}@zap-postgres:5432/secureflow_zap_test?schema=public
+      DATABASE_URL: postgresql://${ZAP_APP_DB_USER:?ZAP_APP_DB_USER must be set}:${ZAP_APP_DB_PASSWORD:?ZAP_APP_DB_PASSWORD must be set}@zap-postgres:5432/secureflow_zap_test?schema=public
       AUTH_ENABLED: "true"
       OIDC_ISSUER_URL: http://zap-keycloak:8080/realms/secureflow
       OIDC_CLIENT_ID: secureflow-bff
@@ -121,7 +121,7 @@ services:
       MCP_HOST: 0.0.0.0
       MCP_PORT: "13001"
       LOG_LEVEL: warn
-      DATABASE_URL: postgresql://${ZAP_POSTGRES_USER:?ZAP_POSTGRES_USER must be set}:${ZAP_POSTGRES_PASSWORD:?ZAP_POSTGRES_PASSWORD must be set}@zap-postgres:5432/secureflow_zap_test?schema=public
+      DATABASE_URL: postgresql://${ZAP_APP_DB_USER:?ZAP_APP_DB_USER must be set}:${ZAP_APP_DB_PASSWORD:?ZAP_APP_DB_PASSWORD must be set}@zap-postgres:5432/secureflow_zap_test?schema=public
       OIDC_ISSUER_URL: http://zap-keycloak:8080/realms/secureflow
       OIDC_ALLOW_INSECURE_HTTP: "true"
       MCP_RESOURCE_URL: http://zap-mcp:13001/mcp
