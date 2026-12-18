@@ -44,6 +44,9 @@ jobs:
       - name: Install dependencies (frozen lockfile)
         run: pnpm install --frozen-lockfile
 
+      - name: Full Dependency Security Audit (Prod & Dev)
+        run: pnpm run security:audit:deps
+
       - name: Validate Docker Compose Configuration
         run: pnpm run db:validate
 
