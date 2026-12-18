@@ -1,0 +1,76 @@
+# ==============================================================================
+# SecureFlow — Deny-by-Default Production Container Build Context (8B.1)
+# ==============================================================================
+# Excludes all files by default (`*`), then explicitly allowlists only required
+# manifests, TypeScript sources, Prisma schema/migrations, and DB role provisioners.
+# Guarantees `.git`, `.agent-context`, `.env*`, private keys, docs, tests, and
+# scratch artifacts never enter any Docker build stage.
+# ==============================================================================
+
+*
+
+# Root workspace & TypeScript manifests
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!tsconfig.base.json
+!tsconfig.json
+!tsconfig.node.json
+!tsconfig.web.json
+
+# Workspace library packages (manifests, tsconfig, Prisma schema/migrations, source only)
+!packages/shared/package.json
+!packages/shared/tsconfig.json
+!packages/shared/src/**
+
+!packages/schemas/package.json
+!packages/schemas/tsconfig.json
+!packages/schemas/src/**
+
+!packages/domain/package.json
+!packages/domain/tsconfig.json
+!packages/domain/prisma.config.ts
+!packages/domain/prisma/**
+!packages/domain/src/**
+packages/domain/src/generated/**
+
+# Application services (manifests, tsconfig, runtime source/assets only)
+!apps/api/package.json
+!apps/api/tsconfig.json
+!apps/api/src/**
+
+!apps/mcp-server/package.json
+!apps/mcp-server/tsconfig.json
+!apps/mcp-server/src/**
+
+!apps/web/package.json
+!apps/web/tsconfig.json
+!apps/web/vite.config.ts
+!apps/web/index.html
+!apps/web/security/**
+!apps/web/server/**
+!apps/web/src/**
+
+# Least-privilege DB role provisioner & isolated demo DB migrator (runtime-migrator target only)
+!scripts/provision-app-db-role.mjs
+!infra/demo/demo-db-safety.mjs
+!infra/demo/run-demo-db-init.mjs
+
+# Unconditional defense-in-depth exclusions across all allowlisted trees
+.git
+.agent-context
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/*.cert
+**/*.pfx
+**/*.p12
+**/*.jks
+**/*.keystore
+**/*.kdbx
+**/*.log
+**/*.tsbuildinfo
+**/node_modules
+**/dist
+**/coverage
