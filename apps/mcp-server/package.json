@@ -8,7 +8,7 @@
   "dependencies": {
     "@modelcontextprotocol/express": "2.0.2",
     "@modelcontextprotocol/node": "2.1.2",
-    "@modelcontextprotocol/server": "2.4.0",
+    "@modelcontextprotocol/server": "2.5.0",
     "@secureflow/domain": "workspace:*",
     "@secureflow/schemas": "workspace:*",
     "@secureflow/shared": "workspace:*",
@@ -31,7 +31,7 @@
     "typecheck": "tsc -b"
   },
   "devDependencies": {
-    "@modelcontextprotocol/client": "2.4.0",
+    "@modelcontextprotocol/client": "2.5.0",
     "@types/cors": "2.8.19",
     "@types/express": "5.0.6",
     "@types/supertest": "7.2.1",
