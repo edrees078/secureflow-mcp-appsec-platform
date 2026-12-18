@@ -37,6 +37,7 @@
     "lint": "eslint .",
     "prisma:generate": "pnpm --filter @secureflow/domain run prisma:generate",
     "prisma:validate": "pnpm --filter @secureflow/domain exec prisma validate",
+    "security:audit:deps": "node scripts/check-dependency-audit.mjs",
     "security:gitleaks:dir": "node scripts/run-gitleaks.mjs dir",
     "security:gitleaks:git": "node scripts/run-gitleaks.mjs git",
     "security:scan-secrets": "node scripts/scan-secrets.mjs",
