@@ -1,5 +1,6 @@
 import express from 'express';
 import type { Express } from 'express';
+import { DomainValidationError } from '@secureflow/shared';
 import type { DomainServices } from '@secureflow/domain';
 import { requestIdMiddleware } from './middleware/request-id.js';
 import { createSecurityMiddleware } from './middleware/security.js';
@@ -14,10 +15,32 @@ import { OidcAuthFlowCoordinator } from './auth/oidc-flow.js';
 import type { AuthRuntimeConfig } from './config/auth.js';
 import { healthRouter, createApiRouter, createAuthRouter } from './routes/index.js';
 
+export const MAX_TRUST_PROXY_HOPS = 10;
+
 export interface CreateAppOptions {
   readonly authConfig?: AuthRuntimeConfig | undefined;
   readonly oidcClient?: IOidcClient | undefined;
   readonly rateLimit?: ApiRateLimitOptions | undefined;
+  readonly trustProxyHops?: number | undefined;
+}
+
+export function resolveValidatedTrustProxySetting(
+  trustProxyHops: number | undefined,
+): false | number {
+  if (trustProxyHops === undefined) {
+    return false;
+  }
+  if (
+    typeof trustProxyHops !== 'number' ||
+    !Number.isInteger(trustProxyHops) ||
+    trustProxyHops < 0 ||
+    trustProxyHops > MAX_TRUST_PROXY_HOPS
+  ) {
+    throw new DomainValidationError(
+      `trustProxyHops must be an integer between 0 and ${MAX_TRUST_PROXY_HOPS}`,
+    );
+  }
+  return trustProxyHops === 0 ? false : trustProxyHops;
 }
 
 /**
@@ -50,6 +73,10 @@ export function createApp(
     options && 'oidcClient' in options ? options.oidcClient : undefined;
   const rateLimitOptions =
     options && 'rateLimit' in options ? options.rateLimit : undefined;
+  const trustProxyHops =
+    options && 'trustProxyHops' in options ? options.trustProxyHops : undefined;
+
+  app.set('trust proxy', resolveValidatedTrustProxySetting(trustProxyHops));
 
   const rateLimiters = createApiRateLimiters(rateLimitOptions);
 

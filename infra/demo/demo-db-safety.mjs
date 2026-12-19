@@ -114,13 +114,28 @@ export function validateDemoDatabaseInitConfig({
 export function buildDemoRealmConfig(
   baseRealmTemplate,
   {
-    apiPublicOrigin = 'http://demo-api:3000',
-    webPublicOrigin = 'http://demo-web:4173',
-    mcpResourceUrl = 'http://demo-mcp:3001/mcp',
+    apiPublicOrigin = 'https://app.secureflow.localhost:8443',
+    webPublicOrigin = 'https://app.secureflow.localhost:8443',
+    mcpResourceUrl = 'https://mcp.secureflow.localhost:8443/mcp',
     extraWebOrigins = [],
   } = {},
 ) {
   const realm = structuredClone(baseRealmTemplate);
+
+  const origins = Array.from(new Set([webPublicOrigin, apiPublicOrigin, ...extraWebOrigins]));
+  for (const candidateOrigin of origins) {
+    if (candidateOrigin.includes('*')) {
+      throw new Error(`Wildcard origin '${candidateOrigin}' is forbidden in demo realm configuration`);
+    }
+  }
+  if (mcpResourceUrl.includes('*')) {
+    throw new Error('Wildcard MCP resource URL is forbidden in demo realm configuration');
+  }
+
+  const allHttps =
+    origins.every((o) => new URL(o).protocol === 'https:') &&
+    new URL(mcpResourceUrl).protocol === 'https:';
+  realm.sslRequired = allHttps ? 'all' : 'external';
 
   const mcpScope = (realm.clientScopes ?? []).find((s) => s.name === 'mcp:tools:read');
   if (!mcpScope) {
@@ -136,7 +151,6 @@ export function buildDemoRealmConfig(
   if (!bffClient) {
     throw new Error('Expected secureflow-bff client in base realm template');
   }
-  const origins = Array.from(new Set([webPublicOrigin, apiPublicOrigin, ...extraWebOrigins]));
   bffClient.redirectUris = origins.map((o) => `${o}/api/v1/auth/callback`);
   bffClient.webOrigins = origins;
   bffClient.attributes = {

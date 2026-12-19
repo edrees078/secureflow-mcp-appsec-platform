@@ -33,6 +33,7 @@ export {
   DEFAULT_MCP_ALLOWED_CLIENT_ID,
   DEFAULT_MCP_REQUIRED_SCOPE,
   DEFAULT_MAX_REQUEST_BODY_SIZE,
+  MAX_MCP_TRUST_PROXY_HOPS,
   type McpRuntimeConfig,
   type McpOAuthResourceConfig,
 } from './config/env.js';
@@ -78,6 +79,7 @@ export {
 
 export {
   createMcpApp,
+  resolveValidatedMcpTrustProxySetting,
   MCP_SERVER_NAME,
   MCP_SERVER_VERSION,
   MCP_MODERN_PROTOCOL_VERSION,

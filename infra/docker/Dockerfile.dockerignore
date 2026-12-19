@@ -64,6 +64,7 @@ packages/domain/src/generated/**
 **/*.pem
 **/*.key
 **/*.cert
+**/*.crt
 **/*.pfx
 **/*.p12
 **/*.jks

@@ -63,7 +63,7 @@ export const ALLOWED_ENV_TEMPLATES = new Set([
 export const FORBIDDEN_FILE_PATTERNS = [
   /^\.env(?:\..+)?$/,
   /(?:^|\/)\.env(?:\..+)?$/,
-  /\.(?:pem|key|pfx|p12|jks|keystore|kdbx|cert)$/i,
+  /\.(?:pem|key|pfx|p12|jks|keystore|kdbx|cert|crt)$/i,
 ];
 
 export const SECRET_RULES = [
