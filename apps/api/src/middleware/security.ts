@@ -34,7 +34,7 @@ export function createSecurityMiddleware(
       ? {
           maxAge: 31536000,
           includeSubDomains: true,
-          preload: true,
+          preload: env.HSTS_PRELOAD,
         }
       : false,
   });

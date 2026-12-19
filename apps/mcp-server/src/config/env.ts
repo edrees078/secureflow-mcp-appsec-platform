@@ -27,6 +27,7 @@ export const DEFAULT_MAX_REQUEST_BODY_SIZE = 262_144; // 256 KiB
 export const DEFAULT_MCP_RATE_LIMIT_WINDOW_MS = 60_000;
 export const DEFAULT_MCP_RATE_LIMIT_MAX = 120;
 export const DEFAULT_MCP_PRM_RATE_LIMIT_MAX = 120;
+export const MAX_MCP_TRUST_PROXY_HOPS = 10;
 
 export interface McpRateLimitConfig {
   readonly windowMs: number;
@@ -56,6 +57,7 @@ export interface McpRuntimeConfig {
   readonly allowedHosts: readonly string[];
   readonly allowedOrigins: readonly string[];
   readonly maxRequestBodySize: number;
+  readonly trustProxyHops?: number;
   readonly logLevel: 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace' | 'silent';
   readonly rateLimit: McpRateLimitConfig;
   readonly oauth: McpOAuthResourceConfig;
@@ -121,6 +123,7 @@ const RawMcpEnvSchema = z.object({
   MCP_RATE_LIMIT_WINDOW_MS: strictRateLimitInt(100, 86_400_000, DEFAULT_MCP_RATE_LIMIT_WINDOW_MS),
   MCP_RATE_LIMIT_MAX: strictRateLimitInt(1, 100_000, DEFAULT_MCP_RATE_LIMIT_MAX),
   MCP_PRM_RATE_LIMIT_MAX: strictRateLimitInt(1, 100_000, DEFAULT_MCP_PRM_RATE_LIMIT_MAX),
+  TRUST_PROXY_HOPS: strictRateLimitInt(0, MAX_MCP_TRUST_PROXY_HOPS, 0),
 });
 
 function isLoopbackHostname(hostname: string): boolean {
@@ -346,6 +349,7 @@ export function loadMcpConfig(
     allowedHosts,
     allowedOrigins,
     maxRequestBodySize: data.MCP_MAX_BODY_BYTES,
+    trustProxyHops: data.TRUST_PROXY_HOPS,
     logLevel,
     rateLimit: {
       windowMs: data.MCP_RATE_LIMIT_WINDOW_MS,

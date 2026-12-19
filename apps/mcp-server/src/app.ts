@@ -17,7 +17,11 @@ import { hostHeaderValidation, originValidation } from '@modelcontextprotocol/ex
 import { toNodeHandler } from '@modelcontextprotocol/node';
 import type { ActorContext, UserProfileEntity } from '@secureflow/domain';
 import type { Logger } from 'pino';
-import { loadMcpConfig, type McpRuntimeConfig } from './config/env.js';
+import {
+  loadMcpConfig,
+  MAX_MCP_TRUST_PROXY_HOPS,
+  type McpRuntimeConfig,
+} from './config/env.js';
 import {
   createMcpRateLimiters,
   type McpRateLimitOptions,
@@ -52,8 +56,28 @@ export interface CreateMcpAppOptions {
   readonly verifier?: OAuthTokenVerifier;
   readonly logger?: Logger;
   readonly rateLimit?: McpRateLimitOptions;
+  readonly trustProxyHops?: number;
   readonly onAuthenticatedRequest?: (context: McpAuthenticatedSessionContext) => void;
   readonly onToolInvocation?: (entry: McpToolInvocationLogEntry) => void;
+}
+
+export function resolveValidatedMcpTrustProxySetting(
+  trustProxyHops: number | undefined,
+): false | number {
+  if (trustProxyHops === undefined) {
+    return false;
+  }
+  if (
+    typeof trustProxyHops !== 'number' ||
+    !Number.isInteger(trustProxyHops) ||
+    trustProxyHops < 0 ||
+    trustProxyHops > MAX_MCP_TRUST_PROXY_HOPS
+  ) {
+    throw new Error(
+      `trustProxyHops must be an integer between 0 and ${MAX_MCP_TRUST_PROXY_HOPS}`,
+    );
+  }
+  return trustProxyHops === 0 ? false : trustProxyHops;
 }
 
 export interface McpAppInstance {
@@ -193,6 +217,10 @@ export function createMcpApp(
 
   const app = express();
   app.disable('x-powered-by');
+  app.set(
+    'trust proxy',
+    resolveValidatedMcpTrustProxySetting(options?.trustProxyHops ?? config.trustProxyHops),
+  );
 
   // 1. Standard security headers
   app.use(
@@ -205,6 +233,14 @@ export function createMcpApp(
         },
       },
       crossOriginResourcePolicy: { policy: 'same-origin' },
+      hsts:
+        config.mode === 'production'
+          ? {
+              maxAge: 31536000,
+              includeSubDomains: true,
+              preload: false,
+            }
+          : false,
     }),
   );
 

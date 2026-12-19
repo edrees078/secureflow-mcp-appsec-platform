@@ -1,5 +1,5 @@
 # ==============================================================================
-# SecureFlow — Isolated Demo Docker Compose Stack (Checkpoint 8B.1 / D6 / P8-01)
+# SecureFlow — Isolated HTTPS Demo Docker Compose Stack (Checkpoint 8B.2 / D6)
 # ==============================================================================
 # Completely isolated from developer `compose.yaml` (`secureflow`, ports 5433/8080,
 # volume `postgres_data`, databases `secureflow_dev` and `secureflow_test`).
@@ -8,24 +8,27 @@
 #   1. Distinct project (`secureflow-demo`), containers (`secureflow-demo-*`),
 #      named volume (`demo_postgres_data`), and databases (`secureflow_demo`,
 #      `keycloak_demo`).
-#   2. Network segmentation:
-#      - `demo-backend` (`internal: true`): connects `demo-postgres`, `demo-db-init`,
-#        `demo-keycloak`, `demo-api`, and `demo-mcp` with zero outbound internet
-#        egress; `demo-postgres` publishes ZERO host ports.
-#      - `demo-edge`: connects `demo-keycloak`, `demo-api`, `demo-mcp`, and `demo-web`
-#        bound strictly to `127.0.0.1` loopback interfaces (never `0.0.0.0`);
-#        `demo-web` cannot reach `demo-postgres` at the network layer.
+#   2. Single loopback-bound HTTPS edge ingress (`demo-proxy` on
+#      `127.0.0.1:${DEMO_HTTPS_PORT:-8443}:8443`):
+#      - Zero direct host port exposure for `demo-postgres`, `demo-keycloak`,
+#        `demo-api`, `demo-mcp`, or `demo-web`.
+#      - `demo-backend` (`internal: true`): isolates `demo-postgres` and
+#        `demo-db-init` from `demo-proxy` and `demo-web` with zero internet egress.
+#      - `demo-edge`: internal service-to-proxy mesh with dedicated virtual-host
+#        aliases (`app.secureflow.localhost`, `auth.secureflow.localhost`,
+#        `mcp.secureflow.localhost`) so internal OIDC/JWKS traffic traverses the
+#        exact external HTTPS origins with full CA certificate validation.
 #   3. Database privilege separation (`T-T03` / `T-R02`):
 #      - One-shot `demo-db-init` applies Prisma 7 migrations and provisions
 #        `secureflow_app` (`NOSUPERUSER`, `NOINHERIT`, append-only `audit_events`
 #        and `finding_events`), then exits (`restart: "no"`).
-#      - `demo-api` and `demo-mcp` receive ONLY `DEMO_APP_DB_USER` (`secureflow_app`)
-#        and `DEMO_APP_DB_PASSWORD` — owner credentials are never injected into
-#        runtime application containers.
-#   4. Container hardening: non-root `user: "1000:1000"` (`node`), `read_only: true`
-#      root filesystems with bounded `noexec,nosuid` `/tmp`, `cap_drop: ["ALL"]`,
-#      and `no-new-privileges:true`.
-#   5. Reverse proxy / TLS termination is deferred to Checkpoint 8B.2.
+#      - `demo-api` and `demo-mcp` receive ONLY `DEMO_APP_DB_USER` (`secureflow_app`),
+#        `DEMO_APP_DB_PASSWORD`, and the public `ca.crt` (never owner DB credentials
+#        and never TLS private keys).
+#   4. Production HTTPS security posture (`T-S01`, `T-S03`, `T-D01/03/04`):
+#      - `NODE_ENV=production`, `OIDC_ALLOW_INSECURE_HTTP=false`, `__Host-` `Secure`
+#        `HttpOnly` `SameSite=Lax` cookies, `TRUST_PROXY_HOPS=1`, HSTS, strict CSP,
+#        edge forwarded-header overwriting, and edge + app rate limits.
 # ==============================================================================
 
 name: secureflow-demo
@@ -46,6 +49,11 @@ services:
       - demo-backend
     security_opt:
       - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB} -h 127.0.0.1"]
       interval: 3s
@@ -69,6 +77,11 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     environment:
       HOME: /tmp
       ADMIN_DATABASE_URL: postgresql://${DEMO_POSTGRES_USER:?DEMO_POSTGRES_USER must be set}:${DEMO_POSTGRES_PASSWORD:?DEMO_POSTGRES_PASSWORD must be set}@demo-postgres:5432/${DEMO_POSTGRES_DB:-secureflow_demo}?schema=public
@@ -84,7 +97,7 @@ services:
   demo-keycloak:
     image: quay.io/keycloak/keycloak:26.8.2
     container_name: secureflow-demo-keycloak
-    command: start-dev --import-realm
+    command: start --import-realm
     environment:
       KC_DB: postgres
       KC_DB_URL: jdbc:postgresql://demo-postgres:5432/keycloak_demo
@@ -92,9 +105,12 @@ services:
       KC_DB_PASSWORD: ${DEMO_POSTGRES_PASSWORD:?DEMO_POSTGRES_PASSWORD must be set}
       KC_BOOTSTRAP_ADMIN_USERNAME: ${DEMO_KEYCLOAK_ADMIN_USER:?DEMO_KEYCLOAK_ADMIN_USER must be set}
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${DEMO_KEYCLOAK_ADMIN_PASSWORD:?DEMO_KEYCLOAK_ADMIN_PASSWORD must be set}
+      KC_HTTP_ENABLED: "true"
       KC_HTTP_PORT: "8080"
-      KC_HOSTNAME: ${DEMO_KC_HOSTNAME:-http://demo-keycloak:8080}
-      KC_HOSTNAME_STRICT: "false"
+      KC_PROXY_HEADERS: xforwarded
+      KC_HOSTNAME: ${DEMO_KC_HOSTNAME:-https://auth.secureflow.localhost:8443}
+      KC_HOSTNAME_STRICT: "true"
+      KC_CACHE: local
       KC_HEALTH_ENABLED: "true"
       KC_METRICS_ENABLED: "false"
       JAVA_OPTS_APPEND: "-Dkeycloak.migration.replace-placeholders=true"
@@ -102,8 +118,6 @@ services:
       KEYCLOAK_DEV_ADMIN_PASSWORD: ${DEMO_KEYCLOAK_ADMIN_USER_PASSWORD:?DEMO_KEYCLOAK_ADMIN_USER_PASSWORD must be set}
       KEYCLOAK_DEV_ANALYST_PASSWORD: ${DEMO_KEYCLOAK_ANALYST_USER_PASSWORD:?DEMO_KEYCLOAK_ANALYST_USER_PASSWORD must be set}
       KEYCLOAK_DEV_DEVELOPER_PASSWORD: ${DEMO_KEYCLOAK_DEV_USER_PASSWORD:?DEMO_KEYCLOAK_DEV_USER_PASSWORD must be set}
-    ports:
-      - "127.0.0.1:${DEMO_KEYCLOAK_PORT:-18080}:8080"
     volumes:
       - ${DEMO_REALM_IMPORT_DIR:?DEMO_REALM_IMPORT_DIR must be set}:/opt/keycloak/data/import:ro
     networks:
@@ -111,12 +125,17 @@ services:
       - demo-edge
     security_opt:
       - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     healthcheck:
-      test: ["CMD-SHELL", "/usr/bin/bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080'"]
+      test: ["CMD-SHELL", "/usr/bin/bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080 && exec 4<>/dev/tcp/127.0.0.1/9000'"]
       interval: 5s
       timeout: 5s
-      retries: 20
-      start_period: 20s
+      retries: 24
+      start_period: 25s
     depends_on:
       demo-postgres:
         condition: service_healthy
@@ -136,25 +155,33 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     environment:
       HOME: /tmp
-      NODE_ENV: ${DEMO_NODE_ENV:-development}
+      NODE_ENV: ${DEMO_NODE_ENV:-production}
       PORT: "3000"
       LOG_LEVEL: ${DEMO_LOG_LEVEL:-info}
-      CORS_ORIGIN: ${DEMO_CORS_ORIGIN:-http://demo-web:4173,http://127.0.0.1:18173}
+      TRUST_PROXY_HOPS: "1"
+      HSTS_PRELOAD: "false"
+      NODE_EXTRA_CA_CERTS: /etc/secureflow/ca/ca.crt
+      CORS_ORIGIN: ${DEMO_CORS_ORIGIN:-https://app.secureflow.localhost:8443}
       DATABASE_URL: postgresql://${DEMO_APP_DB_USER:-secureflow_app}:${DEMO_APP_DB_PASSWORD:?DEMO_APP_DB_PASSWORD must be set}@demo-postgres:5432/${DEMO_POSTGRES_DB:-secureflow_demo}?schema=public
       AUTH_ENABLED: "true"
-      OIDC_ISSUER_URL: ${DEMO_OIDC_ISSUER_URL:-http://demo-keycloak:8080/realms/secureflow}
+      OIDC_ISSUER_URL: ${DEMO_OIDC_ISSUER_URL:-https://auth.secureflow.localhost:8443/realms/secureflow}
       OIDC_CLIENT_ID: secureflow-bff
       OIDC_CLIENT_SECRET: ${DEMO_OIDC_CLIENT_SECRET:?DEMO_OIDC_CLIENT_SECRET must be set}
-      OIDC_REDIRECT_URI: ${DEMO_OIDC_REDIRECT_URI:-http://demo-api:3000/api/v1/auth/callback}
-      OIDC_ALLOWED_REDIRECT_URIS: ${DEMO_OIDC_ALLOWED_REDIRECT_URIS:-http://demo-web:4173/api/v1/auth/callback,http://demo-api:3000/api/v1/auth/callback,http://127.0.0.1:18173/api/v1/auth/callback}
-      OIDC_POST_LOGOUT_REDIRECT_URI: ${DEMO_OIDC_POST_LOGOUT_REDIRECT_URI:-http://demo-web:4173/login}
-      OIDC_ALLOWED_POST_LOGOUT_REDIRECT_URIS: ${DEMO_OIDC_ALLOWED_POST_LOGOUT_REDIRECT_URIS:-http://demo-web:4173/login,http://127.0.0.1:18173/login}
-      OIDC_ALLOW_INSECURE_HTTP: ${DEMO_OIDC_ALLOW_INSECURE_HTTP:-true}
-      SESSION_COOKIE_SECURE: ${DEMO_SESSION_COOKIE_SECURE:-false}
-    ports:
-      - "127.0.0.1:${DEMO_API_PORT:-18000}:3000"
+      OIDC_REDIRECT_URI: ${DEMO_OIDC_REDIRECT_URI:-https://app.secureflow.localhost:8443/api/v1/auth/callback}
+      OIDC_ALLOWED_REDIRECT_URIS: ${DEMO_OIDC_ALLOWED_REDIRECT_URIS:-https://app.secureflow.localhost:8443/api/v1/auth/callback}
+      OIDC_POST_LOGOUT_REDIRECT_URI: ${DEMO_OIDC_POST_LOGOUT_REDIRECT_URI:-https://app.secureflow.localhost:8443/login}
+      OIDC_ALLOWED_POST_LOGOUT_REDIRECT_URIS: ${DEMO_OIDC_ALLOWED_POST_LOGOUT_REDIRECT_URIS:-https://app.secureflow.localhost:8443/login}
+      OIDC_ALLOW_INSECURE_HTTP: "false"
+      SESSION_COOKIE_SECURE: "true"
+    volumes:
+      - ${DEMO_TLS_CA_DIR:?DEMO_TLS_CA_DIR must be set}:/etc/secureflow/ca:ro
     networks:
       - demo-backend
       - demo-edge
@@ -185,28 +212,35 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     environment:
       HOME: /tmp
-      NODE_ENV: ${DEMO_NODE_ENV:-development}
+      NODE_ENV: ${DEMO_NODE_ENV:-production}
       MCP_HOST: 0.0.0.0
       MCP_PORT: "3001"
       LOG_LEVEL: ${DEMO_LOG_LEVEL:-info}
+      TRUST_PROXY_HOPS: "1"
+      NODE_EXTRA_CA_CERTS: /etc/secureflow/ca/ca.crt
       DATABASE_URL: postgresql://${DEMO_APP_DB_USER:-secureflow_app}:${DEMO_APP_DB_PASSWORD:?DEMO_APP_DB_PASSWORD must be set}@demo-postgres:5432/${DEMO_POSTGRES_DB:-secureflow_demo}?schema=public
-      OIDC_ISSUER_URL: ${DEMO_OIDC_ISSUER_URL:-http://demo-keycloak:8080/realms/secureflow}
-      OIDC_ALLOW_INSECURE_HTTP: ${DEMO_OIDC_ALLOW_INSECURE_HTTP:-true}
-      MCP_RESOURCE_URL: ${DEMO_MCP_RESOURCE_URL:-http://demo-mcp:3001/mcp}
-      MCP_EXPECTED_AUDIENCES: ${DEMO_MCP_EXPECTED_AUDIENCES:-http://demo-mcp:3001/mcp}
+      OIDC_ISSUER_URL: ${DEMO_OIDC_ISSUER_URL:-https://auth.secureflow.localhost:8443/realms/secureflow}
+      OIDC_ALLOW_INSECURE_HTTP: "false"
+      MCP_RESOURCE_URL: ${DEMO_MCP_RESOURCE_URL:-https://mcp.secureflow.localhost:8443/mcp}
+      MCP_EXPECTED_AUDIENCES: ${DEMO_MCP_EXPECTED_AUDIENCES:-https://mcp.secureflow.localhost:8443/mcp}
       MCP_ALLOWED_CLIENT_IDS: secureflow-mcp-client
       MCP_REQUIRED_SCOPES: mcp:tools:read
-      MCP_ALLOWED_HOSTS: ${DEMO_MCP_ALLOWED_HOSTS:-demo-mcp,demo-mcp:3001,127.0.0.1,127.0.0.1:18001,localhost}
-      MCP_ALLOWED_ORIGINS: ${DEMO_MCP_ALLOWED_ORIGINS:-http://demo-web:4173,http://demo-mcp:3001,http://127.0.0.1:18173,demo-web,demo-mcp,127.0.0.1,localhost}
-    ports:
-      - "127.0.0.1:${DEMO_MCP_PORT:-18001}:3001"
+      MCP_ALLOWED_HOSTS: ${DEMO_MCP_ALLOWED_HOSTS:-mcp.secureflow.localhost}
+      MCP_ALLOWED_ORIGINS: ${DEMO_MCP_ALLOWED_ORIGINS:-app.secureflow.localhost,mcp.secureflow.localhost}
+    volumes:
+      - ${DEMO_TLS_CA_DIR:?DEMO_TLS_CA_DIR must be set}:/etc/secureflow/ca:ro
     networks:
       - demo-backend
       - demo-edge
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/.well-known/oauth-protected-resource/mcp').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      test: ["CMD", "node", "-e", "require('node:http').get({host:'127.0.0.1',port:3001,path:'/.well-known/oauth-protected-resource/mcp',headers:{Host:'mcp.secureflow.localhost'}},(r)=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"]
       interval: 3s
       timeout: 3s
       retries: 15
@@ -232,15 +266,17 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     environment:
       HOME: /tmp
       WEB_HOST: 0.0.0.0
       WEB_PORT: "4173"
       WEB_DIST_DIR: /app/apps/web/dist
-      API_PROXY_TARGET: http://demo-api:3000
-      WEB_HTTPS: ${DEMO_WEB_HTTPS:-false}
-    ports:
-      - "127.0.0.1:${DEMO_WEB_PORT:-18173}:4173"
+      WEB_HTTPS: "true"
     networks:
       - demo-edge
     healthcheck:
@@ -251,6 +287,50 @@ services:
       start_period: 3s
     depends_on:
       demo-api:
+        condition: service_healthy
+
+  demo-proxy:
+    image: nginx:1.27.5-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
+    container_name: secureflow-demo-proxy
+    command: ["nginx", "-g", "daemon off;", "-c", "/etc/nginx/nginx.demo.conf"]
+    user: "101:101"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    ports:
+      - "127.0.0.1:${DEMO_HTTPS_PORT:-8443}:8443"
+    volumes:
+      - ./nginx.demo.conf:/etc/nginx/nginx.demo.conf:ro
+      - ${DEMO_TLS_PROXY_DIR:?DEMO_TLS_PROXY_DIR must be set}:/etc/secureflow/tls:ro
+    networks:
+      demo-edge:
+        aliases:
+          - app.secureflow.localhost
+          - auth.secureflow.localhost
+          - mcp.secureflow.localhost
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8081/healthz || exit 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+      start_period: 3s
+    depends_on:
+      demo-keycloak:
+        condition: service_healthy
+      demo-api:
+        condition: service_healthy
+      demo-mcp:
+        condition: service_healthy
+      demo-web:
         condition: service_healthy
 
 networks:
