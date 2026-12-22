@@ -65,13 +65,17 @@ pnpm run demo:down
 $demoCa = Import-Certificate `
   -FilePath ".\infra\demo\.runtime\tls\ca\ca.crt" `
   -CertStoreLocation "Cert:\CurrentUser\Root"
-Write-Host "Imported Name-Constrained Demo CA Thumbprint: $($demoCa.Thumbprint)"
+$demoCaThumbprint = $demoCa.Thumbprint
+Write-Host "Imported Name-Constrained Demo CA Thumbprint: $demoCaThumbprint"
 ```
 
-### Remove Demo Root CA After Stopping the Demo
+Record `$demoCaThumbprint` (or read it from the certificate before running `pnpm run demo:down`: `(New-Object System.Security.Cryptography.X509Certificates.X509Certificate2 (Resolve-Path ".\infra\demo\.runtime\tls\ca\ca.crt")).Thumbprint`).
+
+### Remove Demo Root CA by Exact Thumbprint After Stopping the Demo
 
 ```powershell
-Get-ChildItem "Cert:\CurrentUser\Root" |
-  Where-Object { $_.Subject -like "*SecureFlow Local Demo Ephemeral Root CA*" } |
-  Remove-Item -Confirm:$false
+# Replace <EXACT_THUMBPRINT> with the thumbprint recorded at import (never use wildcards)
+Remove-Item -LiteralPath "Cert:\CurrentUser\Root\$demoCaThumbprint" -Confirm:$false
 ```
+
+To verify removal, confirm `Test-Path -LiteralPath "Cert:\CurrentUser\Root\$demoCaThumbprint"` returns `False`.
