@@ -163,11 +163,16 @@ async function verifyRestoredAuthAndApplication({ httpsPort, caCertPem, accessIn
 
   // 2. Acquire real OIDC BFF session + OAuth 2.1 PKCE MCP access token against restored Keycloak
   const authOutPath = path.join(tempRoot, 'restored-auth.json');
+  const posixUserArgs =
+    typeof process.getuid === 'function' && typeof process.getgid === 'function'
+      ? ['--user', `${process.getuid()}:${process.getgid()}`]
+      : [];
   execFileSync(
     'docker',
     [
       'run',
       '--rm',
+      ...posixUserArgs,
       '--network',
       'secureflow-demo_demo-edge',
       '-v',
