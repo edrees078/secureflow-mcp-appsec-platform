@@ -1,33 +1,34 @@
-# SecureFlow — Isolated Local HTTPS Demo Runbook (Checkpoint 8B.2)
+# SecureFlow — Isolated Local HTTPS Demo & Operational Runbook (Checkpoints 8B.2 / 8B.3)
 
-This guide provides exact **Windows PowerShell** instructions to start, access, and tear down the isolated local HTTPS demonstration stack (`secureflow-demo`) without modifying the developer Docker Compose stack (`compose.yaml`, ports `5433` / `8080`, databases `secureflow_dev` / `secureflow_test`) or automatically modifying system certificate stores.
+This guide provides **Windows PowerShell** operational procedures to start, verify, back up, restore, troubleshoot, and tear down the isolated local HTTPS demonstration stack (`secureflow-demo`) without modifying the developer Docker Compose stack (`compose.yaml`, ports `5433` / `8080`, databases `secureflow_dev` / `secureflow_test`) or automatically modifying system certificate stores.
 
 ---
 
 ## 1. Architecture & Dedicated Demo Origins
 
-- **Single Loopback Edge Ingress:** `127.0.0.1:8443` (`secureflow-demo-proxy`, `nginx:1.27.5-alpine` running non-root `101:101` with `read_only: true` and `cap_drop: [ALL]`).
+- **Single Loopback Edge Ingress:** `127.0.0.1:8443` (`secureflow-demo-proxy`, `nginx:1.27.5-alpine` running non-root `101:101` with `read_only: true`, `cap_drop: [ALL]`, and `stop_grace_period: 12s`).
 - **Zero Backend Host Exposure:** `demo-postgres`, `demo-keycloak`, `demo-api`, `demo-mcp`, and `demo-web` publish **zero** host ports.
 - **Dedicated Local HTTPS Origins (RFC 6761 `.localhost`):**
   - **Web SPA & BFF API:** `https://app.secureflow.localhost:8443`
   - **Keycloak 26.8.2 OIDC Issuer:** `https://auth.secureflow.localhost:8443/realms/secureflow`
   - **MCP OAuth 2.1 Resource Server:** `https://mcp.secureflow.localhost:8443/mcp`
-- **Local Ephemeral TLS Material:** Generated per-instance under gitignored `infra/demo/.runtime/tls/`:
-  - Ephemeral Root CA private key is discarded in memory and **never** persisted to disk.
-  - `ca/ca.crt` enforces critical RFC 5280 `NameConstraints` restricting trust exclusively to `secureflow.localhost` and `*.secureflow.localhost`.
+- **Bounded Log Retention & Redaction:** Every container enforces Docker `json-file` rotation (`max-size: "10m"`, `max-file: "3"`). Nginx logs `$request_method $uri` without query strings (`$args`), API/MCP use Pino redaction, and lifecycle/backup scripts never print passwords, tokens, private keys, or dump contents.
+- **Bounded Graceful Shutdown:** All long-running demo services declare explicit `stop_grace_period` (`15s` for PostgreSQL/Keycloak, `12s` for API/MCP/Web/Proxy), and the API, MCP, and Web Node servers enforce idempotent `SIGTERM`/`SIGINT` handlers with idle-connection draining and a 10-second forced-exit ceiling.
 
 ---
 
-## 2. Start, Access, and Stop (Windows PowerShell)
+## 2. Startup, Health Verification & Shutdown (Windows PowerShell)
 
-### Start the HTTPS Demo Stack
+### Start the HTTPS Demo Stack (Safe Repeated Startup)
 
 ```powershell
 Set-Location D:\GitProjects\secureflow-mcp-appsec-platform
 pnpm run demo:up
 ```
 
-`pnpm run demo:up` builds the hardened multi-stage runtime images, generates local `.runtime/` TLS certificates and ephemeral CSPRNG synthetic account credentials, applies Prisma 7 migrations, provisions the least-privilege `secureflow_app` database role, and waits until all six runtime containers report `healthy`.
+- Builds the hardened multi-stage runtime images, generates local gitignored `infra/demo/.runtime/` TLS certificates and ephemeral CSPRNG synthetic credentials, applies Prisma 7 migrations, provisions the least-privilege `secureflow_app` role, and verifies all 6 containers plus HTTPS readiness endpoints.
+- **Safe Repeated Startup:** If `secureflow-demo` resources and a matching `.runtime/demo-compose-env.json` already exist, `demo:up` reuses the existing runtime configuration safely without rotating PostgreSQL credentials out from under `demo_postgres_data`. If orphaned `secureflow-demo` resources exist without matching `.runtime/` state, `demo:up` performs fail-closed cleanup of `secureflow-demo`-only resources before a fresh boot.
+- **Fail-Closed Startup Cleanup:** If a fresh boot fails partway through, `demo:up` automatically removes `secureflow-demo`-only containers, networks, volumes, and `.runtime/` without touching developer `secureflow-postgres` or `secureflow-keycloak`.
 
 ### Retrieve Synthetic Login Credentials & Access the Application
 
@@ -36,28 +37,95 @@ Get-Content .\infra\demo\.runtime\demo-access.json
 Start-Process "https://app.secureflow.localhost:8443"
 ```
 
-- Modern Chromium, Edge, and Firefox browsers natively resolve `*.secureflow.localhost` to `127.0.0.1` without editing `C:\Windows\System32\drivers\etc\hosts`.
-- Use the ephemeral `analyst@secureflow.example`, `dev@secureflow.example`, or `admin@secureflow.example` password printed from `infra/demo/.runtime/demo-access.json`.
+- Modern Chromium, Edge, and Firefox browsers natively resolve `*.secureflow.localhost` to `127.0.0.1` without editing `hosts`.
+- Sign in using the ephemeral `analyst@secureflow.example`, `dev@secureflow.example`, or `admin@secureflow.example` credential from `infra/demo/.runtime/demo-access.json`.
 
-### Check Demo Container Status
+### Health & Status Verification
 
 ```powershell
+pnpm run demo:health
 pnpm run demo:status
 ```
 
-### Stop & Scrub the HTTPS Demo Stack
+`pnpm run demo:health` verifies that `secureflow-demo-db-init` exited `0`, all six runtime containers report `running (healthy)`, and all three HTTPS readiness endpoints (`/health/ready`, OIDC discovery, and MCP protected-resource metadata) return HTTP `200` using the local Name-Constrained CA.
+
+### Stop & Scrub the HTTPS Demo Stack (Safe Repeated Shutdown)
 
 ```powershell
 pnpm run demo:down
 ```
 
-`pnpm run demo:down` removes only `secureflow-demo` containers, networks, and `demo_postgres_data`, and deletes `infra/demo/.runtime/`. Developer `secureflow-postgres` and `secureflow-keycloak` remain untouched.
+`pnpm run demo:down` stops containers with a bounded `--timeout 15`, removes only `secureflow-demo` containers, networks, and `demo_postgres_data`, deletes `infra/demo/.runtime/`, and fails closed if any `secureflow-demo` resource remains. Running `demo:down` repeatedly is safe and idempotent. Developer `secureflow-postgres` and `secureflow-keycloak` remain untouched.
 
 ---
 
-## 3. User-Required Certificate Trust Step (Separate & Optional)
+## 3. PostgreSQL Backup & Recovery (Isolated Demo Databases Only)
 
-`pnpm run demo:up` and `pnpm run demo:verify` **never** install certificates into Windows or system trust stores automatically. To browse `https://app.secureflow.localhost:8443` interactively in Chrome or Edge without a browser certificate warning, import the Name-Constrained demo Root CA into your **CurrentUser** (non-Administrator) certificate store while the demo is running, and remove it after stopping the demo:
+The backup/restore workflow covers both **`secureflow_demo`** (application schema/data) and **`keycloak_demo`** (persistent OIDC realm, client, and synthetic user records) using PostgreSQL custom archives (`pg_dump --format=custom` / `pg_restore`).
+
+### Security & Privilege Guardrails
+
+- **Strict Target Isolation:** Refuses `secureflow_dev`, `secureflow_test`, `keycloak`, `postgres`, `template0`, `template1`, and developer containers (`secureflow-postgres`, `secureflow-keycloak`).
+- **Privilege Separation:** Backup and restore require the privileged demo owner role (`secureflow_demo_owner`) and explicitly refuse the restricted `secureflow_app` runtime role. After restore, `demo-db-init` (`DEMO_SEED_SYNTHETIC=false`) re-applies least-privilege `secureflow_app` grants and append-only `audit_events` / `finding_events` enforcement without altering restored rows.
+- **External Artifact Containment:** Backup bundles MUST be stored outside the public repository (default on Windows: `%LOCALAPPDATA%\secureflow-demo-backups\<backup-id>`, POSIX: `$XDG_STATE_HOME/secureflow-demo-backups/<backup-id>`). Any path inside the Git repository is rejected fail-closed.
+- **Integrity Verification:** Every bundle includes `backup-manifest.json` (metadata and SHA-256 checksums only—zero credentials or row dumps). Restore verifies non-symlink regular files, `PGDMP` magic headers, byte sizes, and exact SHA-256 digests before touching any database.
+
+### Create a Verified Backup
+
+```powershell
+# Default external location under %LOCALAPPDATA%\secureflow-demo-backups\<backup-id>
+pnpm run demo:backup
+
+# Or specify an explicit directory outside the repository
+node scripts/demo-backup.mjs --out "C:\Users\$env:USERNAME\secureflow-backups\demo-snapshot-1"
+```
+
+### Restore a Verified Backup
+
+```powershell
+# Replace <EXTERNAL_BACKUP_DIR> with the bundle directory printed by demo:backup
+pnpm run demo:restore -- --from "<EXTERNAL_BACKUP_DIR>"
+```
+
+`demo:restore` verifies bundle integrity first, gracefully stops dependent demo services (`--timeout 15`), drops and recreates only `secureflow_demo` and `keycloak_demo`, restores both archives with `--exit-on-error`, re-provisions `secureflow_app` least-privilege grants, verifies post-restore row counts against `backup-manifest.json`, restarts dependent services, and waits for healthy readiness.
+
+### Automated End-to-End Backup/Recovery Verification (Disposable Stack)
+
+```powershell
+pnpm run demo:verify:backup
+```
+
+Runs a complete disposable round-trip: repeated `demo:up`, `demo:health`, synthetic marker insertion, external backup, 8 fail-closed negative checks (in-repo path, forbidden DBs/container/role, corrupted dump, forged non-`PGDMP`, incomplete bundle), simulated data loss, full restore, `secureflow_app` `42501` check, restored HTTPS Keycloak/API/MCP verification, repeated `demo:down`, and temp artifact scrub.
+
+### Encryption at Rest & Credential Handling
+
+- `pg_dump --format=custom` compresses data but does **not** encrypt it. Before moving or archiving any backup bundle off-host or to long-term storage, encrypt the bundle directory with an authenticated cipher (e.g., `age`, `gpg --symmetric --cipher-algo AES256`, or a BitLocker/FileVault-encrypted volume) and store the decryption key separately in a password manager or KMS.
+- Never place raw `.dump` files, `.env` files, or `infra/demo/.runtime/` contents inside the Git repository or shared unencrypted folders.
+- On Windows, keep backup directories under your user profile (`%LOCALAPPDATA%`) with inherited user-only NTFS ACLs; on Linux/macOS, the scripts enforce `0700` directories and `0600` files.
+
+---
+
+## 4. Recovery Troubleshooting
+
+- **`BACKUP SAFETY REFUSAL: Backup artifacts must be stored outside the public repository`**: Pass an `--out` or `--from` path outside `D:\GitProjects\secureflow-mcp-appsec-platform`.
+- **`BACKUP INTEGRITY FAILURE: SHA-256 checksum mismatch` or `PGDMP header`**: The archive is corrupted, truncated, or tampered. Do not force-restore; use an earlier verified backup bundle.
+- **Restore fails with `Missing infra/demo/.runtime/demo-compose-env.json`**: Ensure the isolated `secureflow-demo` stack is running (`pnpm run demo:up`) before running `demo:restore`.
+- **Container stays `unhealthy` after startup or restore**: Inspect bounded logs for the specific demo container (`docker logs --tail 80 secureflow-demo-api` or `secureflow-demo-keycloak`), verify Docker Desktop memory (>= 4 GB recommended for Keycloak 26.8.2 + PG17), or reset cleanly with `pnpm run demo:down` followed by `pnpm run demo:up`.
+- **Port `8443` already in use**: Override `DEMO_HTTPS_PORT` (e.g. `$env:DEMO_HTTPS_PORT = "9443"; pnpm run demo:up`) before starting a fresh stack.
+
+---
+
+## 5. Secret Handling
+
+- All demo credentials (PostgreSQL owner, `secureflow_app`, Keycloak bootstrap/users, OIDC client secret) and TLS certificates are generated per-instance using CSPRNG into gitignored `infra/demo/.runtime/` (`0700` dir, `0600` JSON/key files).
+- Ephemeral Root CA private key is discarded in memory and never written to disk.
+- `pnpm run demo:down` permanently deletes `infra/demo/.runtime/`. Never commit, copy into docs, or paste `demo-access.json` or `demo-compose-env.json` into logs or issues.
+
+---
+
+## 6. User-Required Certificate Trust & Exact-Thumbprint Removal (Optional)
+
+`pnpm run demo:up`, `pnpm run demo:verify`, and `pnpm run demo:verify:backup` **never** install certificates into Windows or system trust stores automatically. To browse `https://app.secureflow.localhost:8443` without a browser warning while the demo is running:
 
 ### Import Demo Root CA into `Cert:\CurrentUser\Root` (User-Run Only)
 
@@ -69,13 +137,52 @@ $demoCaThumbprint = $demoCa.Thumbprint
 Write-Host "Imported Name-Constrained Demo CA Thumbprint: $demoCaThumbprint"
 ```
 
-Record `$demoCaThumbprint` (or read it from the certificate before running `pnpm run demo:down`: `(New-Object System.Security.Cryptography.X509Certificates.X509Certificate2 (Resolve-Path ".\infra\demo\.runtime\tls\ca\ca.crt")).Thumbprint`).
+Record `$demoCaThumbprint` before running `pnpm run demo:down` (or read it beforehand via `(New-Object System.Security.Cryptography.X509Certificates.X509Certificate2 (Resolve-Path ".\infra\demo\.runtime\tls\ca\ca.crt")).Thumbprint`).
 
 ### Remove Demo Root CA by Exact Thumbprint After Stopping the Demo
 
 ```powershell
-# Replace <EXACT_THUMBPRINT> with the thumbprint recorded at import (never use wildcards)
+# Replace $demoCaThumbprint with the exact thumbprint recorded at import (never use wildcards)
 Remove-Item -LiteralPath "Cert:\CurrentUser\Root\$demoCaThumbprint" -Confirm:$false
+Test-Path -LiteralPath "Cert:\CurrentUser\Root\$demoCaThumbprint"  # Must return False
 ```
 
-To verify removal, confirm `Test-Path -LiteralPath "Cert:\CurrentUser\Root\$demoCaThumbprint"` returns `False`.
+---
+
+## 7. Private Evidence Preservation (`.agent-context/` — Maintainer Action Required)
+
+Private AppSec evidence in `.agent-context/` (`PROJECT_STATE.md`, `7D-THREAT-VERIFICATION-MATRIX.md`, `PHASE8-PLAN.md`) is excluded locally via `.git/info/exclude` and must **never** be committed to the public repository.
+
+Until the maintainer confirms an encrypted offline backup exists, this requirement remains **PENDING (UNVERIFIED)**. To create and verify an offline encrypted archive outside the repository (Windows PowerShell example using `age` or `gpg`):
+
+```powershell
+# 1. Create an archive strictly outside the repository
+$backupDir = Join-Path $env:LOCALAPPDATA "secureflow-private-evidence-backups"
+New-Item -ItemType Directory -Path $backupDir -Force | Out-Null
+$stamp = Get-Date -Format "yyyyMMdd-HHmmss"
+$zipPath = Join-Path $backupDir "agent-context-$stamp.zip"
+$encPath = "$zipPath.gpg"
+Compress-Archive -Path ".\.agent-context\*" -DestinationPath $zipPath -Force
+
+# 2. Encrypt with AES-256 (passphrase stored in your offline password manager) and remove plaintext zip
+gpg --symmetric --cipher-algo AES256 --output $encPath $zipPath
+Remove-Item -LiteralPath $zipPath -Force
+
+# 3. Record SHA-256 and test decryption into a temporary directory, then scrub the temp directory
+(Get-FileHash -Path $encPath -Algorithm SHA256).Hash
+```
+
+Store `$encPath` on an encrypted offline medium/vault separate from this workstation, verify decryption succeeds, and then record confirmation in `.agent-context/PROJECT_STATE.md`.
+
+---
+
+## 8. Remaining Production Limitations (Local Demo vs. Internet-Facing Production)
+
+This stack is a **local production-like demonstration environment** (per Decision D6; public deployment `P8-10` is deferred). Deploying to a public multi-user production environment requires:
+
+1. **Local vs. Distributed Rate Limiting:** Edge Nginx `limit_req`/`limit_conn` zones and API/MCP in-memory rate-limit stores are **single-node local only**. Multi-replica production deployments require a shared distributed store (e.g., managed Redis) plus an external edge WAF/DDoS protection layer.
+2. **Local Ephemeral PKI vs. Managed TLS:** Local Name-Constrained self-signed certificates are strictly for `*.secureflow.localhost` loopback use; production requires automated public/enterprise PKI (e.g., Let's Encrypt / ACM) with automated rotation and HSTS preload evaluation.
+3. **Logical `pg_dump` vs. Continuous PITR:** Local `pg_dump`/`pg_restore` provides point-in-time snapshots for the disposable demo; production requires managed PostgreSQL with automated encrypted WAL archiving / Point-in-Time Recovery (PITR), off-region replicas, and scheduled restore drills.
+4. **Local Container Logs vs. Append-Only External SIEM:** Docker `json-file` rotation (`10m` x `3`) bounds local disk usage; production requires shipping redacted structured logs and audit telemetry to an external append-only SIEM with alerting (`T-R03` / `T-I03`).
+5. **Runtime Secret Injection vs. Dedicated KMS/Vault:** Ephemeral `.runtime/` files are scoped to local demo execution; production requires a cloud Secrets Manager / Vault with short-lived dynamic credentials and automated rotation.
+6. **Single-Host Loopback Availability:** Running all services on one host via `127.0.0.1:8443` provides no multi-AZ failover or horizontal autoscaling.
