@@ -37,6 +37,25 @@ const optionalStrictPositiveInt = (minValue: number, maxValue: number) =>
       .optional(),
   );
 
+const strictBoundedNonNegativeInt = (maxValue: number, defaultValue: number) =>
+  z.preprocess(
+    (val) => {
+      if (val === undefined || val === null) return undefined;
+      if (typeof val === 'string') {
+        const trimmed = val.trim();
+        return trimmed.length === 0 ? undefined : trimmed;
+      }
+      return val;
+    },
+    z
+      .union([
+        z.number().int(),
+        z.string().regex(/^\d+$/, 'Must be a non-negative base-10 integer').transform((v) => Number(v)),
+      ])
+      .pipe(z.number().int().min(0).max(maxValue))
+      .default(defaultValue),
+  );
+
 export const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -69,6 +88,8 @@ export const envSchema = z
     SESSION_ABSOLUTE_TIMEOUT_SECONDS: z.string().trim().optional(),
     OIDC_TXN_TTL_SECONDS: z.string().trim().optional(),
     SESSION_COOKIE_SECURE: z.enum(['true', 'false']).optional(),
+    TRUST_PROXY_HOPS: strictBoundedNonNegativeInt(10, 0),
+    HSTS_PRELOAD: z.enum(['true', 'false']).default('false'),
     BOOTSTRAP_ADMIN_OIDC_SUB: z.string().trim().optional(),
     RATE_LIMIT_HEALTH_WINDOW_MS: optionalStrictPositiveInt(100, 86_400_000),
     RATE_LIMIT_HEALTH_MAX: optionalStrictPositiveInt(1, 100_000),
@@ -187,6 +208,7 @@ export const envSchema = z
   .transform((data) => ({
     ...data,
     AUTH_ENABLED: data.AUTH_ENABLED === 'true',
+    HSTS_PRELOAD: data.HSTS_PRELOAD === 'true',
     DATABASE_URL:
       data.DATABASE_URL && data.DATABASE_URL.length > 0
         ? data.DATABASE_URL

@@ -19,6 +19,7 @@ pnpm-debug.log*
 *.pem
 *.key
 *.cert
+*.crt
 *.pfx
 *.p12
 *.jks
@@ -45,6 +46,7 @@ playwright-report/
 # Local Volumes & Databases
 postgres_data/
 keycloak_data/
+infra/demo/.runtime/
 
 # IDE & Editor Files
 .idea/

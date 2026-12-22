@@ -10,7 +10,10 @@ const domainServices = createDomainServices({
 });
 
 const authConfig = env.AUTH_ENABLED ? loadAuthConfig(process.env) : undefined;
-const app = createApp(domainServices, authConfig ? { authConfig } : undefined);
+const app = createApp(domainServices, {
+  ...(authConfig ? { authConfig } : {}),
+  trustProxyHops: env.TRUST_PROXY_HOPS,
+});
 
 const server = app.listen(env.PORT, () => {
   logger.info(
@@ -19,6 +22,7 @@ const server = app.listen(env.PORT, () => {
       nodeEnv: env.NODE_ENV,
       logLevel: env.LOG_LEVEL,
       corsOrigin: env.CORS_ORIGIN,
+      trustProxyHops: env.TRUST_PROXY_HOPS,
     },
     'SecureFlow API server listening'
   );

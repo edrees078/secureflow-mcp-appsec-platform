@@ -21,6 +21,7 @@ import {
   loadMcpConfig,
   McpJwtTokenVerifier,
   resolveMcpNormalizedNetworkIpKey,
+  resolveValidatedMcpTrustProxySetting,
   type McpRuntimeConfig,
 } from '../../src/index.js';
 
@@ -328,6 +329,52 @@ describe('MCP Server Rate Limiting Security Controls (CodeQL #7)', () => {
       expect(res.status).toBe(500);
       expect(res.body.error.code).toBe('INTERNAL_ERROR');
       expect(JSON.stringify(res.body)).not.toContain('MCP store unavailable');
+    } finally {
+      await mcp.close();
+    }
+  });
+
+  it('enforces bounded numeric TRUST_PROXY_HOPS on MCP server and ignores forged leftmost X-Forwarded-For hops', async () => {
+    expect(resolveValidatedMcpTrustProxySetting(undefined)).toBe(false);
+    expect(resolveValidatedMcpTrustProxySetting(0)).toBe(false);
+    expect(resolveValidatedMcpTrustProxySetting(1)).toBe(1);
+    expect(() => resolveValidatedMcpTrustProxySetting(-1)).toThrow(/between 0 and 10/);
+    expect(() => resolveValidatedMcpTrustProxySetting(11)).toThrow(/between 0 and 10/);
+    expect(() =>
+      loadMcpConfig({
+        NODE_ENV: 'test',
+        TRUST_PROXY_HOPS: 'true',
+      }),
+    ).toThrow(/TRUST_PROXY_HOPS/i);
+
+    const config = createConfig();
+    const verifier = new McpJwtTokenVerifier({ config, jwks: localJwks });
+    const mcp = createMcpApp(mockServices, {
+      config,
+      verifier,
+      trustProxyHops: 1,
+      rateLimit: {
+        prm: { windowMs: 60_000, limit: 2 },
+      },
+    });
+
+    try {
+      const r1 = await request(mcp.app)
+        .get('/.well-known/oauth-protected-resource/mcp')
+        .set('Host', '127.0.0.1:3001')
+        .set('X-Forwarded-For', '198.51.100.10, 203.0.113.20');
+      const r2 = await request(mcp.app)
+        .get('/.well-known/oauth-protected-resource/mcp')
+        .set('Host', '127.0.0.1:3001')
+        .set('X-Forwarded-For', '198.51.100.11, 203.0.113.20');
+      const r3 = await request(mcp.app)
+        .get('/.well-known/oauth-protected-resource/mcp')
+        .set('Host', '127.0.0.1:3001')
+        .set('X-Forwarded-For', '198.51.100.12, 203.0.113.20');
+
+      expect(r1.status).toBe(200);
+      expect(r2.status).toBe(200);
+      expect(r3.status).toBe(429);
     } finally {
       await mcp.close();
     }

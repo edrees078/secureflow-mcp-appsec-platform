@@ -96,7 +96,7 @@ jobs:
     name: Live Docker Smoke, PostgreSQL 17, Keycloak 26.8.2 & MCP Integration
     needs: [ ci ]
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     permissions:
       contents: read
 
@@ -236,6 +236,20 @@ jobs:
 
       - name: Run Live Keycloak 26.8.2 & PostgreSQL 17 MCP Integration Suite
         run: pnpm run db:test:mcp
+
+      - name: Build & Verify Isolated HTTPS Demo Stack End-to-End
+        run: pnpm run demo:verify
+
+      - name: Verify Disposable Demo Stack Teardown
+        if: always()
+        run: |
+          REMAINING_DEMO_CONTAINERS="$(docker ps -a --filter label=com.docker.compose.project=secureflow-demo -q)"
+          REMAINING_DEMO_NETWORKS="$(docker network ls --filter label=com.docker.compose.project=secureflow-demo -q)"
+          REMAINING_DEMO_VOLUMES="$(docker volume ls --filter label=com.docker.compose.project=secureflow-demo -q)"
+          if [ -n "${REMAINING_DEMO_CONTAINERS}" ] || [ -n "${REMAINING_DEMO_NETWORKS}" ] || [ -n "${REMAINING_DEMO_VOLUMES}" ]; then
+            echo "ERROR: Leftover secureflow-demo Docker resources detected after demo verifier teardown."
+            exit 1
+          fi
 
       - name: Tear Down CI-Owned Docker Infrastructure
         if: always()
