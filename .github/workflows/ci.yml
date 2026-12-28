@@ -240,12 +240,22 @@ jobs:
       - name: Build & Verify Isolated HTTPS Demo Stack End-to-End
         run: pnpm run demo:verify
 
+      - name: Scan Deployable Container Images with Trivy (P7-10)
+        run: |
+          TRIVY_CACHE_DIR="$(mktemp -d "${RUNNER_TEMP}/sf-trivy-cache-XXXXXX")"
+          chmod 700 "${TRIVY_CACHE_DIR}"
+          echo "TRIVY_CACHE_DIR=${TRIVY_CACHE_DIR}" >> "${GITHUB_ENV}"
+          node scripts/scan-container-images.mjs --cache-dir "${TRIVY_CACHE_DIR}"
+
       - name: Verify Disposable Demo PostgreSQL Backup & Restore Round-Trip
         run: pnpm run demo:verify:backup
 
       - name: Verify Disposable Demo Stack Teardown
         if: always()
         run: |
+          if [ -n "${TRIVY_CACHE_DIR:-}" ] && [ -d "${TRIVY_CACHE_DIR}" ]; then
+            rm -rf "${TRIVY_CACHE_DIR}"
+          fi
           REMAINING_DEMO_CONTAINERS="$(docker ps -a --filter label=com.docker.compose.project=secureflow-demo -q)"
           REMAINING_DEMO_NETWORKS="$(docker network ls --filter label=com.docker.compose.project=secureflow-demo -q)"
           REMAINING_DEMO_VOLUMES="$(docker volume ls --filter label=com.docker.compose.project=secureflow-demo -q)"

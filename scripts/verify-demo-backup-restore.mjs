@@ -45,7 +45,7 @@ const RUNTIME_ACCESS_FILE = path.join(RUNTIME_DIR, 'demo-access.json');
 const MARKER_FINDING_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccc99';
 const MARKER_FINDING_TITLE = 'Synthetic 8B.3 Backup-Restore Continuity Marker Finding';
 const NODE_IMMUTABLE_IMAGE =
-  'node@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4';
+  'node@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f';
 
 function toDockerMountPath(hostPath) {
   const resolved = path.resolve(hostPath);

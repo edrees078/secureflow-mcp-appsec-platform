@@ -19,14 +19,15 @@
 #   6. Application files owned by `root:root` and executed as non-root `USER node`.
 # ==============================================================================
 
-FROM node@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4 AS base
+FROM node@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS base
 
 # ------------------------------------------------------------------------------
 # Stage: Hardened Runtime Base (no npm/npx/yarn/corepack/pnpm)
 # ------------------------------------------------------------------------------
 FROM base AS runtime-base
 
-RUN rm -rf \
+RUN apk upgrade --no-cache busybox busybox-binsh ssl_client \
+  && rm -rf \
   /usr/local/lib/node_modules/npm \
   /usr/local/lib/node_modules/corepack \
   /usr/local/bin/npm \
