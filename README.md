@@ -1,395 +1,226 @@
 # SecureFlow — AppSec Finding & Remediation Management Platform
 
-> An enterprise-grade Application Security (AppSec) findings and remediation lifecycle platform featuring strict architectural boundaries, granular role- and object-level authorization, and Model Context Protocol (MCP) integration for secure, audited AI agent interactions.
+[![SecureFlow CI](https://github.com/edrees078/secureflow-mcp-appsec-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/edrees078/secureflow-mcp-appsec-platform/actions/workflows/ci.yml)
+![Node.js 24 LTS](https://img.shields.io/badge/Node.js-24%20LTS-339933?logo=node.js&logoColor=white)
+![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)
+
+SecureFlow is a security-first **Application Security (AppSec) findings and remediation lifecycle platform** with a hardened **Model Context Protocol (MCP)** integration for authorized AI agents. It gives **Security Analysts**, **Software Developers**, and **Administrators** a single, auditable system of record to triage vulnerabilities, assign remediation tasks, verify fixes under separation of duties, and expose strictly scoped read-only context to AI assistants.
+
+> **Scope Clarification:** SecureFlow manages application security findings and remediation workflows. It does **not** currently provide automated penetration testing or active vulnerability scanning against arbitrary external websites.
+
+> **Release Status:** Pre-release (`0.1.0` on `main`). No `v1.0.0` release has been published yet.
 
 ---
 
-## 1. Project Overview
+## Key Capabilities
 
-SecureFlow is designed to bridge the operational gap between security teams, software developers, and emerging agentic AI assistants. The platform provides a centralized, auditable system of record for tracking vulnerabilities, assigning remediation tasks, verifying security fixes, and enabling AI-assisted remediation workflows under strict authorization boundaries.
-
-### Current Implementation Status (Phase 2 Foundation)
-
-SecureFlow is currently in **Phase 2 (Monorepo Foundation, Tooling, and Local Services)**. The foundational architecture has been fully implemented, locally verified, and validated via GitHub Actions CI:
-
-* **Monorepo Architecture:** Pnpm workspace orchestrating six discrete packages with strict TypeScript solution references (including TypeScript boundary scaffolds for `apps/web` and `apps/mcp-server`, with React/Vite UI and MCP runtime implementations deferred to Phases 5 and 6).
-* **Architectural Boundary Enforcement:** ESLint 9 combined with `eslint-plugin-boundaries` and an automated test suite enforcing clean separation between frontend, backend APIs, domain services, database access layers, and shared utilities.
-* **Express 5 API Foundation:** Hardened Express server baseline featuring Helmet security headers, CORS origin restriction, Pino structured logging with multi-level sensitive credential redaction, UUID v4 request tracing with header sanitization, standardized error envelope handling, and a readiness health-check probe (`/health/ready`).
-* **Isolated PostgreSQL 17 Docker Environment:** Declarative `compose.yaml` running PostgreSQL 17.11 Alpine bound strictly to host loopback `127.0.0.1:5433`, eliminating port collisions with native host database services (such as PostgreSQL 15 on port 5432).
-* **Prisma ORM 7 Configuration:** Modern Prisma 7 architecture utilizing `prisma.config.ts` for database connectivity and schema validation.
-* **Supply-Chain-Hardened GitHub Actions CI:** Continuous integration pipeline running on Ubuntu 24.04 with pinned commit SHAs, unprivileged read-only permissions (`contents: read`), and frozen-lockfile execution.
-
-### Planned Capabilities (Deferred to Later Phases)
-
-To maintain strict engineering rigor, business workflows and external integrations are scheduled in sequential phases:
-
-* **Finding & Remediation Lifecycle (Phase 3):** Full PostgreSQL data models, Prisma migrations, transactional status transitions (`OPEN` → `TRIAGED` → `IN_PROGRESS` → `READY_FOR_REVIEW` → `VERIFIED`/`CLOSED`), and REST CRUD endpoints.
-* **OIDC Authentication & Object-Level Authorization (Phase 4):** Keycloak OIDC integration (Authorization Code + PKCE), BFF server-managed HttpOnly sessions, CSRF protection, API rate limiting, and project-membership-aware authorization policies preventing IDOR/BOLA.
-* **React Web Application (Phase 5):** Interactive Vite + React SPA providing role-sensitive interfaces for Security Analysts, Developers, and Administrators.
-* **Model Context Protocol (MCP) Server (Phase 6):** Streamable HTTP MCP server compliant with the MCP TypeScript SDK, RFC 9728 Protected Resource Metadata (PRM) discovery, OAuth 2.1 token validation, and pending-action approval workflows for AI tools.
-* **DevSecOps & Penetration Testing (Phase 7):** Automated static/dynamic security scanning, CodeQL pipelines, and documented penetration test evidence.
+- **Projects & Membership Isolation:** Scoped project workspaces with explicit membership management and server-authoritative authorization.
+- **Role-Based & Object-Level Access Control:** Enforces `ADMIN`, `SECURITY_ANALYST`, and `DEVELOPER` roles (`packages/domain/src/policy/`), limiting Developers strictly to assigned findings within member projects (Decision D4) with existence-hiding `RESOURCE_NOT_FOUND` responses to prevent BOLA/IDOR.
+- **Findings & Remediation Lifecycle:** Full transactional workflow (`OPEN` → `TRIAGED` → `IN_PROGRESS` → `READY_FOR_REVIEW` → `VERIFIED` / `CLOSED` / `REOPENED`) with optimistic concurrency locking (`version`), remediation task tracking (`PENDING`, `IN_PROGRESS`, `SUBMITTED`, `APPROVED`, `REJECTED`), and Analyst/Developer separation of duties.
+- **Immutable Audit Trails:** Append-only `audit_events` and `finding_events` tables enforced at the PostgreSQL layer via the least-privilege `secureflow_app` runtime role.
+- **Hardened Web BFF Authentication:** Keycloak OIDC Authorization Code + PKCE (`S256`), server-side PostgreSQL sessions, `HttpOnly`/`SameSite=Lax` cookies (`__Host-` + `Secure` over HTTPS), session-bound CSRF protection, and strict CSP without `'unsafe-eval'`.
+- **Secured Read-Only MCP Integration:** Streamable HTTP MCP server (`@modelcontextprotocol/server@2.4.0`) with RFC 9728 Protected Resource Metadata discovery, OAuth 2.1 PKCE (`S256`) Bearer authentication, RFC 8707 canonical audience binding, `mcp:tools:read` scope enforcement, PostgreSQL `ActorContext` resolution, and prompt-injection framing (`untrustedDataNotice`). Exposed tools: `list_my_findings`, `get_finding_details`, and `get_remediation_summary`.
 
 ---
 
-## 2. Technology Stack
+## Architecture Overview
 
-| Layer | Technology | Specification / Version |
-|---|---|---|
-| **Runtime Environment** | Node.js | `24.x` LTS (enforced in `.nvmrc` and `engines`) |
-| **Package Management** | pnpm | `9.15.4` (frozen lockfile enforcement) |
-| **Language & Compilation** | TypeScript | `6.0.3` (Strict mode, solution project references) |
-| **Code Quality & Linting** | ESLint | `9.39.5` with `eslint-plugin-boundaries` `7.2.0` |
-| **HTTP API Framework** | Express | `5.3.0` (with native async error handling) |
-| **API Security Middleware** | Helmet, CORS | `helmet` `8.3.0`, `cors` `2.8.6` |
-| **Structured Logging** | Pino | `pino` `10.4.0`, `pino-http` `11.0.0` (redaction enabled) |
-| **Runtime Validation** | Zod | `4.6.7` (environment and payload schema validation) |
-| **Test Automation** | Vitest | `5.0.5` with Supertest `7.3.1` (17 unit/integration tests) |
-| **Database Engine** | PostgreSQL | `17.11` Alpine (containerized via Docker Compose) |
-| **Database ORM** | Prisma ORM | `7.10.1` (`@prisma/client`, `@prisma/adapter-pg`) |
-| **Continuous Integration** | GitHub Actions | Ubuntu 24.04 runner, SHA-pinned actions, read-only permissions |
-
----
-
-## 3. Monorepo Topology & Architectural Boundaries
-
-SecureFlow follows a modular monolith architecture. All packages reside in a single repository but maintain compile-time and lint-time physical boundaries:
-
-```
-secureflow-mcp-appsec-platform/
-├── .github/
-│   └── workflows/
-│       └── ci.yml               # Hardened GitHub Actions CI pipeline
-├── apps/
-│   ├── api/                     # Express 5 REST API application
-│   │   ├── src/
-│   │   │   ├── config/          # Zod environment validation (env.ts)
-│   │   │   ├── middleware/      # Error handler, request ID, security headers
-│   │   │   ├── routes/          # API route definitions (/health/ready)
-│   │   │   ├── logger/          # Pino logger with credential redaction
-│   │   │   ├── app.ts           # Express application factory
-│   │   │   └── server.ts        # HTTP server entrypoint & graceful shutdown
-│   │   └── tests/               # Vitest suite (17 API integration tests)
-│   ├── mcp-server/              # Model Context Protocol server scaffold (Phase 6 deferred)
-│   └── web/                     # Web frontend TypeScript scaffold (Phase 5 React/Vite deferred)
-├── packages/
-│   ├── domain/                  # Business entities, domain services, and database
-│   │   ├── prisma/              # Prisma 7 schema definition (schema.prisma)
-│   │   ├── prisma.config.ts     # Modern Prisma 7 database configuration
-│   │   └── src/
-│   │       ├── db/              # Database connection probe & client adapter
-│   │       └── services/        # Business service abstractions
-│   ├── schemas/                 # Shared validation schemas & API contracts
-│   └── shared/                  # Leaf utility functions, constants, and types
-├── tests/
-│   └── boundaries/              # Architectural boundary enforcement test suite
-├── docs/                        # Specifications, architecture, threat model, guides
-├── compose.yaml                 # Docker Compose specification for PostgreSQL 17
-├── .env.example                 # Environment configuration template
-├── package.json                 # Monorepo root scripts and devDependencies
-├── pnpm-workspace.yaml          # Pnpm workspace definition
-└── tsconfig.base.json           # Base TypeScript configuration (strict mode)
-```
-
-### Dependency Rules
-
-To prevent coupling and architectural drift, dependency flows are strictly enforced by ESLint:
-
-| Package | May Import From | Must NOT Import From | Rationale |
-|---|---|---|---|
-| `apps/web` | `packages/schemas`, `packages/shared` | `apps/api`, `apps/mcp-server`, `packages/domain` | Client bundle must never leak server-side code or DB logic. |
-| `apps/api` | `packages/domain` (services only), `packages/schemas`, `packages/shared` | `packages/domain/src/db/*`, `apps/web`, `apps/mcp-server` | API handlers must interact through domain services, never bypassing directly to raw database queries. |
-| `apps/mcp-server` | `packages/domain` (services only), `packages/schemas`, `packages/shared` | `packages/domain/src/db/*`, `apps/web`, `apps/api` | MCP tools reuse domain service logic under identical security invariants. |
-| `packages/domain` | `packages/schemas`, `packages/shared` | `apps/*` | Core business logic remains decoupled from delivery mechanisms. |
-| `packages/schemas` | `packages/shared` | `packages/domain`, `apps/*` | Contracts remain independent of business implementations. |
-| `packages/shared` | *None* | `packages/*`, `apps/*` | Leaf utility package; zero workspace dependencies allowed. |
-
-Boundary rules are tested automatically via `pnpm run test:boundaries`.
-
----
-
-## 4. Prerequisites
-
-Before setting up SecureFlow locally, ensure your workstation meets the following prerequisites:
-
-1. **Node.js 24 LTS:** Version `>=24.0.0 <25.0.0` (validated with `v24.18.0`).
-   ```bash
-   node --version
-   ```
-2. **pnpm 9.15.4:** Pinned package manager.
-   ```bash
-   corepack enable
-   corepack prepare pnpm@9.15.4 --activate
-   pnpm --version
-   ```
-3. **Docker Desktop:** Running with Linux containers (WSL 2 on Windows or native Docker on Linux/macOS). Docker Engine `29.x`+ and Docker Compose `v2.x`+ / `v5.x`+.
-   ```bash
-   docker --version
-   docker compose version
-   ```
-
-> [!NOTE]
-> **Host Port Isolation:** The SecureFlow PostgreSQL container is configured to bind to host port **`5433`** (`127.0.0.1:5433`). If you have a native PostgreSQL installation (such as PostgreSQL 15 on port `5432`), it can run simultaneously without port conflict.
-
----
-
-## 5. Local Setup & Configuration
-
-### Step 1: Clone the Repository
-
-```bash
-git clone https://github.com/edrees078/secureflow-mcp-appsec-platform.git
-cd secureflow-mcp-appsec-platform
-```
-
-### Step 2: Install Workspace Dependencies
-
-Use the frozen lockfile to ensure reproducible package installation:
-
-```bash
-pnpm install --frozen-lockfile
-```
-
-### Step 3: Configure Environment Variables
-
-Create your local `.env` file from `.env.example`:
-
-**PowerShell (Windows):**
-```powershell
-Copy-Item .env.example .env
-```
-
-**Bash (Linux / macOS):**
-```bash
-cp .env.example .env
-```
-
-Review `.env` to verify the configuration:
-```ini
-POSTGRES_USER=secureflow
-POSTGRES_PASSWORD=secureflow_dev_password_change_me
-POSTGRES_DB=secureflow_dev
-POSTGRES_PORT=5433
-
-DATABASE_URL=postgresql://secureflow:secureflow_dev_password_change_me@127.0.0.1:5433/secureflow_dev?schema=public
-NODE_ENV=development
-```
-
-> [!IMPORTANT]
-> **Secrets Management:** The `.env` file is excluded from Git via `.gitignore`. Never commit `.env` files or hardcode credentials into the codebase.
-
----
-
-## 6. Database Operations
-
-Local database services are managed declaratively using Docker Compose.
-
-### Start PostgreSQL 17
-
-Start the isolated PostgreSQL container in the background:
-
-```bash
-pnpm run db:up
-# Or: docker compose up -d
-```
-
-### Verify Container Health & Status
-
-Check that the container is healthy:
-
-```bash
-pnpm run db:status
-# Or: docker compose ps
-```
-
-Expected output indicates container `secureflow-postgres` is `Up (healthy)` on port `127.0.0.1:5433->5432/tcp`.
-
-### Test Database Connectivity (Smoke Check)
-
-Verify authenticated connectivity from the Node.js domain layer:
-
-```bash
-pnpm run db:smoke
-```
-
-Expected output:
-```text
-==================================================
-SecureFlow — PostgreSQL Connectivity Smoke Check
-==================================================
-STATUS:             CONNECTED (SUCCESS)
-Host Port:          5433
-Database:           secureflow_dev
-Authenticated User: secureflow
-PostgreSQL Version: PostgreSQL 17.11 ...
-Major Version:      17 (VERIFIED ISOLATED FROM PG 15)
-==================================================
-```
-
-### View Database Logs
-
-```bash
-pnpm run db:logs
-```
-
-### Safe Database Shutdown
-
-Stop the container while preserving database data:
-
-```bash
-pnpm run db:down
-# Or: docker compose down
-```
-
-> [!WARNING]
-> **Data Preservation:** NEVER execute `docker compose down -v` or `docker volume prune`. The `-v` flag removes the named volume `postgres_data`, permanently destroying all stored database tables and development data.
-
----
-
-## 7. Express API Execution & Health Check
-
-### Start the API Development Server
-
-Start the Express API server with automatic hot-reloading:
-
-```bash
-pnpm run dev:api
-```
-
-By default, the server listens on port `3000` (or the port specified by the `PORT` environment variable).
-
-### Health Check Endpoint
-
-Query the readiness health probe:
-
-**HTTP Request:**
-```http
-GET http://127.0.0.1:3000/health/ready
-```
-
-**PowerShell Probe:**
-```powershell
-Invoke-RestMethod -Uri "http://127.0.0.1:3000/health/ready" -Method Get | ConvertTo-Json
-```
-
-**cURL Probe:**
-```bash
-curl -s http://127.0.0.1:3000/health/ready | jq .
-```
-
-**Expected JSON Response (HTTP 200 OK):**
-```json
-{
-  "status": "ready",
-  "service": "secureflow-api",
-  "uptime": 1.482,
-  "timestamp": "2026-10-19T00:00:00.000Z",
-  "checks": {
-    "http": "ok"
-  }
-}
-```
-
----
-
-## 8. Development & Verification Commands
-
-All standard development tasks are orchestrated through root `package.json` scripts:
-
-| Command | Action | Description |
-|---|---|---|
-| `pnpm run build` | Monorepo Build | Generates Prisma 7 Client and compiles all packages via `tsc -b`. |
-| `pnpm run typecheck` | Type Checking | Verifies static typing across all packages without emitting output. |
-| `pnpm run lint` | ESLint Verification | Runs ESLint 9 across the monorepo, verifying code style and boundary rules. |
-| `pnpm test` | Unit & API Tests | Executes all architectural boundary tests and Express API unit/integration tests. |
-| `pnpm run test:boundaries` | Boundary Tests | Runs the 12 positive and negative architectural boundary enforcement tests. |
-| `pnpm run test:api` | API Tests | Runs all 17 Express API tests using Vitest (security, logging, health, errors). |
-| `pnpm run prisma:generate` | Prisma Client Generation | Generates the Prisma 7 Client into `packages/domain/src/generated/prisma`. |
-| `pnpm run prisma:validate` | Schema Validation | Validates `schema.prisma` offline using Prisma 7 CLI. |
-| `pnpm run db:smoke` | DB Smoke Test | Verifies authenticated connection to PostgreSQL 17 on port 5433. |
-| `pnpm run db:test:integrity` | DB Integrity Tests | Executes isolated database constraint and integrity tests against `secureflow_test`. |
-| `pnpm run db:validate` | Compose Validation | Validates Docker Compose configuration against `.env` requirements. |
-
----
-
-## 9. Continuous Integration (CI)
-
-SecureFlow uses GitHub Actions for continuous integration. The pipeline is defined in `.github/workflows/ci.yml`.
-
-### Pipeline Characteristics
-
-* **Trigger Events:** Triggers on `push` to `main` and all pull requests targeting `main`.
-* **Runner Environment:** Ubuntu 24.04 (`ubuntu-24.04`).
-* **Supply-Chain Security:** All third-party GitHub Actions are pinned to immutable full-length commit SHAs with release tags in comments (`actions/checkout`, `pnpm/action-setup`, `actions/setup-node`).
-* **Least Privilege:** The workflow operates with read-only permissions (`permissions: contents: read`).
-* **Credential Hygiene:** GitHub checkout explicitly sets `persist-credentials: false`. No repository secrets or credentials are required for CI execution.
-* **Deterministic Builds:** Dependency installation enforces `--frozen-lockfile`.
-* **Verification Stages:** Docker Compose configuration validation, TypeScript compilation (`tsc -b`), ESLint 9 verification, 12 architectural boundary tests, Prisma 7 schema validation, and 17 Vitest API tests.
-
----
-
-## 10. Project Roadmap
-
-SecureFlow is developed through an eight-phase plan defined in [PROJECT_ROADMAP.md](PROJECT_ROADMAP.md):
+SecureFlow is built as a modular monolith with ESLint-enforced package boundaries (`apps/web`, `apps/api`, `apps/mcp-server`, `packages/domain`, `packages/schemas`, `packages/shared`). In the isolated HTTPS demo stack (`infra/demo/compose.demo.yaml`), a single loopback Nginx edge proxy terminates TLS and routes traffic across isolated internal networks:
 
 ```mermaid
 flowchart LR
-    P1[Phase 1: Architecture & Security Design] --> P2[Phase 2: Foundation & Tooling]
-    P2 --> P3[Phase 3: PostgreSQL Models & REST API]
-    P3 --> P4[Phase 4: OIDC, Sessions & RBAC]
-    P4 --> P5[Phase 5: React Frontend Application]
-    P5 --> P6[Phase 6: MCP Server & AI Agent Tools]
-    P6 --> P7[Phase 7: DevSecOps & Pen Testing]
-    P7 --> P8[Phase 8: Hardening & Showcase]
+  User["Browser User<br/>(Analyst / Dev / Admin)"] -->|"HTTPS :8443<br/>app / auth .secureflow.localhost"| Proxy
+  Agent["Authorized MCP Client<br/>(OAuth 2.1 PKCE S256)"] -->|"HTTPS :8443<br/>mcp.secureflow.localhost"| Proxy
 
-    classDef complete fill:#1b4332,stroke:#40916c,stroke-width:2px,color:#d8f3dc;
-    classDef inProgress fill:#1e3d59,stroke:#17b978,stroke-width:2px,color:#e8ffff;
-    classDef pending fill:#2b2d42,stroke:#8d99ae,stroke-width:1px,color:#edf2f4;
+  subgraph Edge["demo-edge Network"]
+    Proxy["Nginx Reverse Proxy<br/>(secureflow-proxy:demo)"]
+    Web["React + Vite SPA<br/>(secureflow-web:demo)"]
+    Api["Express 5 REST BFF<br/>(secureflow-api:demo)"]
+    Mcp["MCP Resource Server<br/>(secureflow-mcp-server:demo)"]
+    KC["Keycloak 26.8.4<br/>(OIDC / OAuth 2.1 IdP)"]
+  end
 
-    class P1 complete;
-    class P2 inProgress;
-    class P3,P4,P5,P6,P7,P8 pending;
+  subgraph Backend["demo-backend (internal: true)"]
+    Migrator["One-Shot Migrator<br/>(secureflow-migrator:demo)"]
+    PG[("PostgreSQL 17<br/>(secureflow-postgres:demo)")]
+  end
+
+  Proxy --> Web
+  Proxy --> Api
+  Proxy --> Mcp
+  Proxy --> KC
+  Api -->|"secureflow_app"| PG
+  Mcp -->|"secureflow_app"| PG
+  KC -->|"keycloak_demo"| PG
+  Migrator -.->|"Migrations + Grants"| PG
 ```
 
-1. **Phase 1 — Product Definition, Architecture, and Security Design** `[COMPLETED & SIGNED OFF]`
-   System architecture, data model ERD, role/action matrix, STRIDE threat model, and architecture decision records (ADRs D1–D10).
-2. **Phase 2 — Monorepo Foundation, Tooling, and Local Services** `[CURRENT — IN GATE ACCEPTANCE]`
-   Pnpm workspace, strict TypeScript configuration, boundary enforcement, Express 5 API baseline, Docker PostgreSQL 17 environment, Prisma 7 setup, GitHub Actions CI, and documentation.
-3. **Phase 3 — PostgreSQL Models, Domain Services, REST API** `[PLANNED]`
-   Prisma entities, transactional status transitions, finding and remediation domain services, audit event generation, and REST CRUD endpoints.
-4. **Phase 4 — OIDC Authentication, Secure Sessions, RBAC + Object Authorization** `[PLANNED]`
-   Keycloak OIDC integration, BFF HttpOnly session cookies, CSRF protection, rate limiting, and project-membership-aware authorization policies.
-5. **Phase 5 — React Frontend and Complete Human Workflow** `[PLANNED]`
-   Vite + React frontend with role-sensitive user interfaces for Analysts, Developers, and Administrators, and Playwright end-to-end tests.
-6. **Phase 6 — MCP Server and Agentic AI Integration** `[PLANNED]`
-   Streamable HTTP MCP server, RFC 9728 discovery, OAuth 2.1 token validation, MCP tools (`list_my_findings`, `get_finding_details`), and prompt injection defenses.
-7. **Phase 7 — DevSecOps, Penetration Tests, and Evidence** `[PLANNED]`
-   Automated security scanning, CodeQL pipelines, and documented penetration testing evidence.
-8. **Phase 8 — Hardening, Portfolio Readiness, and Showcase** `[PLANNED]`
-   End-to-end audit, deployment documentation, video demonstration, and release packaging.
+For trust boundaries, threat mitigations, and security invariants, see [docs/security-design.md](docs/security-design.md).
 
 ---
 
-## 11. Security Architecture & Invariants
+## Technology Stack
 
-SecureFlow enforces the following non-negotiable security principles across all phases:
-
-* **Deny by Default:** All routes, resources, and state transitions default to denied unless an explicit authorization policy evaluates to true.
-* **Server-Authoritative Authorization:** Frontend UI visibility rules and client-supplied attributes are untrusted. Every state-changing request must be authorized on the server using verified session context.
-* **Object-Level & Tenant Isolation:** Project membership and assigned finding ownership are validated on every operation to eliminate BOLA / IDOR vulnerabilities.
-* **Zero Real Secrets in Source Control:** Passwords, API tokens, session secrets, and private keys must never be committed. Active `.env` files are ignored by Git.
-* **Log Sanitization:** Sensitive credentials, authorization bearer tokens, cookie headers, and passwords are automatically redacted from application logs by Pino.
-* **Bounded AI Interaction:** AI models interacting through MCP are treated as untrusted callers. AI inputs are strictly validated, tool executions are logged with attribution, and high-impact write operations require human-in-the-loop confirmation.
+| Layer | Technology |
+|---|---|
+| **Runtime & Tooling** | Node.js `24.x` LTS, pnpm `9.15.4`, TypeScript `6.0.3`, ESLint `9.39.5` + `eslint-plugin-boundaries` |
+| **Frontend** | React `19`, Vite `8`, React Router `7`, hardened static server (`apps/web/server/serve-dist.mjs`) |
+| **REST BFF API** | Express `5.3.0`, Helmet `8.3.0`, CORS, `express-rate-limit`, `openid-client` `6.8.9`, Pino `10.4.0`, Zod `4.6.7` |
+| **MCP Server** | Official MCP TypeScript SDK v2 (`@modelcontextprotocol/server@2.4.0`, `@modelcontextprotocol/express@2.0.2`), `jose` `6.2.17` |
+| **Database & ORM** | PostgreSQL `17` Alpine, Prisma ORM `7.10.1` (`@prisma/adapter-pg`) |
+| **Identity Provider** | Keycloak `26.8.2` (local dev `compose.yaml`) / digest-pinned `26.8.4` (isolated HTTPS demo) |
+| **Edge Proxy (Demo)** | Digest-pinned `nginx:1.30.9-alpine` (non-root `101:101`, read-only) |
+| **Testing & Security** | Vitest `5.0.5`, Supertest, Playwright, CodeQL, Gitleaks, GitGuardian, OWASP ZAP `2.17.1`, Trivy `0.69.3` |
 
 ---
 
-## 12. Documentation Index
+## Prerequisites
 
-Detailed architectural and design documentation is maintained in the `docs/` directory:
+- **Node.js 24 LTS** (`>=24.0.0 <25.0.0`)
+- **pnpm 9.15.4** (`corepack enable && corepack prepare pnpm@9.15.4 --activate`)
+- **Docker Desktop** (Linux containers / WSL 2 on Windows, >= 4 GB RAM recommended for Keycloak + PostgreSQL)
 
-* [Product Requirements](docs/01-product-requirements.md) — Functional and nonfunctional requirements.
-* [Architecture Specification](docs/02-architecture.md) — Modular monolith topology, ADRs, and component design.
-* [Data Model Specification](docs/03-data-model.md) — Relational schema, indexes, constraints, and audit trails.
-* [Authorization Matrix](docs/04-authorization-matrix.md) — Role permissions, negative test cases, and IDOR defenses.
-* [Threat Model](docs/05-threat-model.md) — STRIDE threat analysis and OWASP ASVS v5.0.0 mappings.
-* [Backlog and Acceptance Criteria](docs/06-backlog-and-acceptance.md) — Detailed phase deliverables and gate acceptance criteria.
-* [Local Database Setup Guide](docs/guides/local-database-setup.md) — Detailed operational guide for Docker PostgreSQL 17 on Windows.
+---
+
+## Quick Start: Isolated Local HTTPS Demo (Windows PowerShell)
+
+The isolated HTTPS demo stack (`secureflow-demo`) runs all services behind `127.0.0.1:8443` with zero backend host ports, `NODE_ENV=production`, least-privilege `secureflow_app` DB access, and ephemeral CSPRNG synthetic credentials—without touching the local dev stack (`compose.yaml`).
+
+### 1. Clone and Install
+
+```powershell
+git clone https://github.com/edrees078/secureflow-mcp-appsec-platform.git
+Set-Location secureflow-mcp-appsec-platform
+pnpm install --frozen-lockfile
+```
+
+### 2. Start the Isolated HTTPS Demo Stack
+
+```powershell
+pnpm run demo:up
+```
+
+### 3. Verify Health & Access the Application
+
+```powershell
+pnpm run demo:health
+Get-Content .\infra\demo\.runtime\demo-access.json
+Start-Process "https://app.secureflow.localhost:8443"
+```
+
+- Modern Chromium, Edge, and Firefox browsers resolve `*.secureflow.localhost` to `127.0.0.1` natively without editing `hosts`.
+- Sign in with the ephemeral synthetic credentials printed in `infra/demo/.runtime/demo-access.json` (`analyst@secureflow.example`, `dev@secureflow.example`, or `admin@secureflow.example`).
+- **Demo Origins:**
+  - Web & BFF API: `https://app.secureflow.localhost:8443`
+  - Keycloak OIDC Issuer: `https://auth.secureflow.localhost:8443/realms/secureflow`
+  - MCP Resource Server: `https://mcp.secureflow.localhost:8443/mcp`
+
+### 4. Optional: Trust & Remove the Local Demo Root CA (User-Run Only)
+
+`demo:up` never modifies system certificate stores automatically. To eliminate browser warnings while the demo is running:
+
+```powershell
+# Import Name-Constrained local Demo CA into CurrentUser store and record thumbprint
+$demoCa = Import-Certificate `
+  -FilePath ".\infra\demo\.runtime\tls\ca\ca.crt" `
+  -CertStoreLocation "Cert:\CurrentUser\Root"
+$demoCaThumbprint = $demoCa.Thumbprint
+Write-Host "Imported Demo CA Thumbprint: $demoCaThumbprint"
+```
+
+After stopping the demo, remove the certificate by its **exact thumbprint** (never use wildcards):
+
+```powershell
+Remove-Item -LiteralPath "Cert:\CurrentUser\Root\$demoCaThumbprint" -Confirm:$false
+Test-Path -LiteralPath "Cert:\CurrentUser\Root\$demoCaThumbprint"  # Must return False
+```
+
+### 5. Stop & Scrub the Demo Stack
+
+```powershell
+pnpm run demo:down
+```
+
+Stops all `secureflow-demo` containers cleanly, removes only `secureflow-demo` volumes/networks, and deletes gitignored `infra/demo/.runtime/`.
+
+---
+
+## Local Development Setup
+
+For iterative development with hot reload against the local PostgreSQL 17 (`127.0.0.1:5433`) and Keycloak 26.8.2 (`127.0.0.1:8080`) stack:
+
+```powershell
+# 1. Create local .env from template (gitignored; never commit .env)
+Copy-Item .env.example .env
+
+# 2. Start PostgreSQL 17 and Keycloak 26.8.2
+pnpm run db:up
+pnpm run db:status
+
+# 3. Apply Prisma 7 migrations and generate client
+pnpm --filter @secureflow/domain exec prisma migrate deploy
+pnpm run build
+
+# 4. Run services in separate terminals
+pnpm run dev:api   # http://127.0.0.1:3000
+pnpm run dev:mcp   # http://127.0.0.1:3001/mcp
+pnpm run dev:web   # http://127.0.0.1:5173
+```
+
+> [!WARNING]
+> **Preserve Dev Volumes:** Use `pnpm run db:down` (`docker compose down`) to stop the dev stack. Never run `docker compose down -v`, which permanently deletes the `postgres_data` named volume.
+
+---
+
+## Testing & DevSecOps Verification
+
+Protected `main` enforces three mandatory GitHub Actions checks ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) covering **923 normalized automated checks** plus live integration, container scanning, backup/restore, and passive DAST gates:
+
+| Command | Purpose |
+|---|---|
+| `pnpm run build && pnpm run typecheck && pnpm run lint` | Prisma 7 client generation, strict TypeScript build, ESLint + boundary rules |
+| `pnpm test` | Architectural boundary, domain unit, API, web, MCP, and Trivy/VEX policy tests |
+| `pnpm run security:audit:deps` | Fail-closed full production + dev dependency audit |
+| `pnpm run security:gitleaks:dir` / `pnpm run security:scan-secrets` | Local workspace secret and credential scans |
+| `pnpm run demo:verify` | End-to-end isolated HTTPS demo verification (Chromium auth, MCP OAuth 2.1, DB privilege denials) |
+| `pnpm run security:scan:containers` | Digest-pinned Trivy `0.69.3` scan across all 7 deployable images with fail-closed VEX policy |
+| `pnpm run demo:verify:backup` | Disposable PostgreSQL logical backup/restore round-trip + negative safety checks |
+| `pnpm run security:zap:baseline` | Isolated OWASP ZAP `2.17.1` passive baseline with fail-closed acceptance policy |
+
+Additional continuous repository controls: CodeQL default setup with active merge-protection ruleset, Dependabot alerts, GitHub Secret Scanning, and GitGuardian.
+
+---
+
+## Documentation & Runbooks
+
+| Document | Description |
+|---|---|
+| [docs/security-design.md](docs/security-design.md) | Security architecture, trust boundaries, container/VEX disclosure, and residual risks |
+| [SECURITY.md](SECURITY.md) | Supported versions, safe testing rules, and private vulnerability disclosure policy |
+| [docs/guides/https-demo-runbook.md](docs/guides/https-demo-runbook.md) | Isolated HTTPS demo startup, certificate trust, backup/restore, and troubleshooting |
+| [docs/guides/mcp-local-client-runbook.md](docs/guides/mcp-local-client-runbook.md) | MCP OAuth 2.1 flow, read-only tool schemas, CLI client harness, and log inspection |
+| [docs/guides/local-database-setup.md](docs/guides/local-database-setup.md) | Local PostgreSQL 17 Docker setup and database operations |
+| [docs/guides/authentication-architecture-and-dev-runbook.md](docs/guides/authentication-architecture-and-dev-runbook.md) | Keycloak OIDC / BFF authentication architecture and local dev runbook |
+| [docs/guides/phase4-bff-authentication-and-logout.md](docs/guides/phase4-bff-authentication-and-logout.md) | BFF login, session rotation, CSRF, and logout flow specification |
+| [docs/security/zap-baseline-assessment-7b3a.md](docs/security/zap-baseline-assessment-7b3a.md) | Isolated OWASP ZAP passive baseline triage and policy enforcement |
+| [docs/01-product-requirements.md](docs/01-product-requirements.md) | Product requirements and functional scope |
+| [docs/02-architecture.md](docs/02-architecture.md) | System architecture and Architecture Decision Register (D1–D10) |
+| [docs/03-data-model.md](docs/03-data-model.md) | PostgreSQL relational schema, constraints, and audit model |
+| [docs/04-authorization-matrix.md](docs/04-authorization-matrix.md) | Role/action matrix and negative authorization test cases |
+| [docs/05-threat-model.md](docs/05-threat-model.md) | STRIDE threat analysis and OWASP ASVS v5.0.0 mapping |
+
+---
+
+## Limitations & Maintenance Obligations
+
+- **Local Demo vs. Internet-Facing Production:** Public cloud deployment (`P8-10`) is deferred per Decision D6. Moving to internet-facing production requires distributed rate limiting (e.g., Redis), managed TLS/PKI, managed PostgreSQL PITR, an external append-only SIEM, and a dedicated KMS/Vault (detailed in [docs/security-design.md §12](docs/security-design.md#12-residual-risks--production-deployment-limitations)).
+- **Container Vulnerability & VEX Revalidation:** The 7 deployable demo images currently pass with `0` effective blocking `CRITICAL`/`HIGH` findings (`131` raw occurrences reduced from `551`, with `31` evidence-backed `not_affected` VEX entries and `63 MEDIUM` / `36 LOW` / `1 UNKNOWN` remaining). All 31 VEX entries expire on **`2027-03-28T00:00:00Z`** and must be revalidated prior to expiry or upon any base-image, digest, package, `/usr/local/bin/gosu`, or Java trust-store change.
+- **Tracked Follow-Ups:** Monitor Alpine upstream for `CVE-2026-155441` (`krb5-libs` in `secureflow-postgres:demo`), and remove the scoped `pnpm.overrides` for `@modelcontextprotocol/node@2.1.2>hono` and `prisma@7.10.1>mysql2` once upstream releases resolve those transitive versions natively.
+
+---
+
+## License
+
+SecureFlow is licensed under the **MIT License** — see [LICENSE](LICENSE).
+
+Third-party open-source packages and container base images included or referenced by this project remain subject to their respective licenses and copyright notices.
