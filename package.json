@@ -48,6 +48,7 @@
     "security:audit:deps": "node scripts/check-dependency-audit.mjs",
     "security:gitleaks:dir": "node scripts/run-gitleaks.mjs dir",
     "security:gitleaks:git": "node scripts/run-gitleaks.mjs git",
+    "security:scan:containers": "node scripts/scan-container-images.mjs",
     "security:scan-secrets": "node scripts/scan-secrets.mjs",
     "security:zap:baseline": "node scripts/run-zap-baseline.mjs",
     "smoke:docker": "node scripts/smoke-docker-runtime.mjs",

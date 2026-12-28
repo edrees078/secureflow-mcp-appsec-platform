@@ -49,6 +49,18 @@ pnpm run demo:status
 
 `pnpm run demo:health` verifies that `secureflow-demo-db-init` exited `0`, all six runtime containers report `running (healthy)`, and all three HTTPS readiness endpoints (`/health/ready`, OIDC discovery, and MCP protected-resource metadata) return HTTP `200` using the local Name-Constrained CA.
 
+### Container Image Vulnerability Scanning (Trivy / P7-10)
+
+```powershell
+# Scan all 7 deployable demo images using digest-pinned Trivy 0.69.3 (builds/pulls if needed)
+node scripts/scan-container-images.mjs --ensure-images
+
+# Or scan already-built local demo images directly
+pnpm run security:scan:containers
+```
+
+The scanner uses digest-pinned `aquasec/trivy:0.69.3`, downloads the vulnerability and Java DBs into a controlled temporary cache, scans exported image archives offline (`--network=none`, `--read-only`, `--cap-drop=ALL`, zero Docker socket mount), enforces a fail-closed `CRITICAL/HIGH = 0` gate across all 7 deployable images, and validates any evidence-backed `not_affected` entries in `infra/security/container-scan-vex.json` against exact CVE, package/version, immutable image/base digest, live binary SHA-256, and 90-day expiry.
+
 ### Stop & Scrub the HTTPS Demo Stack (Safe Repeated Shutdown)
 
 ```powershell

@@ -1,0 +1,12 @@
+# ==============================================================================
+# SecureFlow — Hardened Demo PostgreSQL 17 Image (Checkpoint 8C / P7-10)
+# ==============================================================================
+# Minimal digest-pinned wrapper over official `postgres:17-alpine` (PG 17.12)
+# applying targeted Alpine OS security updates (`busybox`, `busybox-binsh`,
+# `ssl_client`) while preserving the upstream PostgreSQL 17 entrypoint, `gosu`
+# privilege drop, and existing container isolation controls.
+# ==============================================================================
+
+FROM postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+
+RUN apk upgrade --no-cache busybox busybox-binsh ssl_client

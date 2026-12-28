@@ -1,0 +1,13 @@
+# ==============================================================================
+# SecureFlow — Hardened Demo Reverse Proxy Image (Checkpoint 8C / P7-10)
+# ==============================================================================
+# Minimal digest-pinned wrapper over official `nginx:1.30.9-alpine` applying
+# targeted Alpine OS security updates (`busybox`, `busybox-binsh`, `ssl_client`)
+# while preserving non-root `101:101` execution and read-only runtime controls.
+# ==============================================================================
+
+FROM nginx:1.30.9-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
+
+RUN apk upgrade --no-cache busybox busybox-binsh ssl_client
+
+USER 101:101

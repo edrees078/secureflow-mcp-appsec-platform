@@ -21,6 +21,7 @@ const REPO_ROOT = path.resolve(TEST_DIR, '../../../..');
 const DOCKERFILE_PATH = path.join(REPO_ROOT, 'infra/docker/Dockerfile');
 const DOCKERIGNORE_PATH = path.join(REPO_ROOT, 'infra/docker/Dockerfile.dockerignore');
 const DEMO_COMPOSE_PATH = path.join(REPO_ROOT, 'infra/demo/compose.demo.yaml');
+const DEMO_PROXY_DOCKERFILE_PATH = path.join(REPO_ROOT, 'infra/demo/Dockerfile.proxy');
 const DEMO_NGINX_CONF_PATH = path.join(REPO_ROOT, 'infra/demo/nginx.demo.conf');
 const DEV_COMPOSE_PATH = path.join(REPO_ROOT, 'compose.yaml');
 const REALM_TEMPLATE_PATH = path.join(REPO_ROOT, 'infra/keycloak/secureflow-realm.json');
@@ -30,7 +31,7 @@ describe('8B.1 / 8B.2 Hardened Runtime Images, HTTPS Reverse Proxy & Demo DB Pri
     const dockerfile = fs.readFileSync(DOCKERFILE_PATH, 'utf8');
 
     expect(dockerfile).toContain(
-      'FROM node@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4 AS base',
+      'FROM node@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS base',
     );
     expect(dockerfile).toContain('corepack prepare pnpm@9.15.4 --activate');
     expect(dockerfile).toContain('pnpm install --frozen-lockfile');
@@ -92,10 +93,14 @@ describe('8B.1 / 8B.2 Hardened Runtime Images, HTTPS Reverse Proxy & Demo DB Pri
       /demo-backend:\s*\r?\n\s*driver:\s*bridge\s*\r?\n\s*internal:\s*true/,
     );
 
-    // Version- and digest-pinned reverse proxy with non-root user 101:101, read_only, cap_drop ALL
-    expect(demoComposeActiveYaml).toContain(
-      'image: nginx:1.27.5-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10',
+    // Version- and digest-pinned reverse proxy wrapper with non-root user 101:101, read_only, cap_drop ALL
+    const proxyDockerfile = fs.readFileSync(DEMO_PROXY_DOCKERFILE_PATH, 'utf8');
+    expect(proxyDockerfile).toContain(
+      'FROM nginx:1.30.9-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce',
     );
+    expect(proxyDockerfile).toContain('USER 101:101');
+    expect(demoComposeActiveYaml).toContain('image: secureflow-proxy:demo');
+    expect(demoComposeActiveYaml).toContain('dockerfile: Dockerfile.proxy');
     expect(demoComposeActiveYaml).toContain('user: "101:101"');
 
     // ONLY demo-proxy publishes a host port, and it is strictly bound to 127.0.0.1
