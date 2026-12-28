@@ -73,6 +73,7 @@
   },
   "pnpm": {
     "overrides": {
+      "@modelcontextprotocol/node@2.1.2>hono": "4.13.26",
       "@prisma/config@7.10.1>effect": "3.22.6",
       "prisma@7.10.1>mysql2": "3.25.0"
     }
