@@ -125,6 +125,7 @@ export async function startMcpServer(
           resolve();
         }
       });
+      server.closeIdleConnections?.();
     });
 
     if (ownsServices) {
@@ -148,13 +149,27 @@ const isMainEntry =
 
 if (isMainEntry) {
   let running: RunningMcpServer | undefined;
+  let shuttingDown = false;
 
   const shutdown = async (signal: string): Promise<void> => {
+    if (shuttingDown) {
+      return;
+    }
+    shuttingDown = true;
+
     if (!running) {
       process.exit(0);
     }
+
+    const forceTimer = setTimeout(() => {
+      console.error(`Forced MCP server shutdown timeout reached on ${signal}`);
+      process.exit(1);
+    }, 10_000);
+    forceTimer.unref();
+
     try {
       await running.close();
+      clearTimeout(forceTimer);
       process.exit(0);
     } catch (err: unknown) {
       console.error(`Failed to shut down MCP server cleanly on ${signal}:`, err);

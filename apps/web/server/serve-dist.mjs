@@ -997,9 +997,28 @@ if (isMainEntry) {
     console.log(`SecureFlow hardened frontend server listening on http://${host}:${port}`);
   });
 
+  let shuttingDown = false;
   for (const sig of ['SIGTERM', 'SIGINT']) {
     process.on(sig, () => {
-      server.close(() => process.exit(0));
+      if (shuttingDown) {
+        return;
+      }
+      shuttingDown = true;
+      const forceTimer = setTimeout(() => {
+        console.error(`Forced frontend server shutdown timeout reached on ${sig}`);
+        process.exit(1);
+      }, 10_000);
+      forceTimer.unref();
+
+      server.close((err) => {
+        clearTimeout(forceTimer);
+        if (err) {
+          console.error('Error closing frontend server:', err);
+          process.exit(1);
+        }
+        process.exit(0);
+      });
+      server.closeIdleConnections?.();
     });
   }
 }

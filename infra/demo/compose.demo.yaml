@@ -49,6 +49,7 @@ services:
       - demo-backend
     security_opt:
       - no-new-privileges:true
+    stop_grace_period: 15s
     logging:
       driver: json-file
       options:
@@ -125,6 +126,7 @@ services:
       - demo-edge
     security_opt:
       - no-new-privileges:true
+    stop_grace_period: 15s
     logging:
       driver: json-file
       options:
@@ -155,6 +157,7 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+    stop_grace_period: 12s
     logging:
       driver: json-file
       options:
@@ -212,6 +215,7 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+    stop_grace_period: 12s
     logging:
       driver: json-file
       options:
@@ -266,6 +270,7 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+    stop_grace_period: 12s
     logging:
       driver: json-file
       options:
@@ -301,6 +306,7 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+    stop_grace_period: 12s
     logging:
       driver: json-file
       options:
