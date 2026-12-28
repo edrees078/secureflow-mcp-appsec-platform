@@ -121,8 +121,43 @@ export function validateBackupTarget({
 }
 
 /**
+ * Walks up from `targetPath` to locate the closest existing ancestor while rejecting
+ * any existing symlink/Windows-junction component along the path.
+ */
+function resolveRealPathRejectingSymlinks(targetPath) {
+  const resolved = path.resolve(targetPath);
+  const parsed = path.parse(resolved);
+  const relativeParts = resolved
+    .slice(parsed.root.length)
+    .split(path.sep)
+    .filter(Boolean);
+
+  let current = parsed.root;
+  let remainingIndex = 0;
+
+  for (let i = 0; i < relativeParts.length; i += 1) {
+    const next = path.join(current, relativeParts[i]);
+    if (!fs.existsSync(next)) {
+      remainingIndex = i;
+      break;
+    }
+    const stat = fs.lstatSync(next);
+    if (stat.isSymbolicLink()) {
+      throw new Error(
+        'BACKUP SAFETY REFUSAL: Backup artifact path cannot contain symbolic links or junctions.',
+      );
+    }
+    current = next;
+    remainingIndex = i + 1;
+  }
+
+  const realExistingBase = fs.existsSync(current) ? fs.realpathSync(current) : current;
+  return path.resolve(realExistingBase, ...relativeParts.slice(remainingIndex));
+}
+
+/**
  * Ensures backup artifact directories are strictly outside the public Git repository
- * and contain no null bytes or root-directory targets.
+ * and contain no null bytes, root-directory targets, or symlink/junction escapes.
  */
 export function validateBackupArtifactDirectory({ targetDir, repoRoot }) {
   if (typeof targetDir !== 'string' || targetDir.trim().length === 0 || targetDir.includes('\0')) {
@@ -145,20 +180,12 @@ export function validateBackupArtifactDirectory({ targetDir, repoRoot }) {
     );
   }
 
-  if (fs.existsSync(resolvedTarget)) {
-    const lstat = fs.lstatSync(resolvedTarget);
-    if (lstat.isSymbolicLink()) {
-      throw new Error(
-        'BACKUP SAFETY REFUSAL: Backup artifact directory cannot be a symbolic link.',
-      );
-    }
-    const realTarget = fs.realpathSync(resolvedTarget);
-    const realRepo = fs.existsSync(resolvedRepo) ? fs.realpathSync(resolvedRepo) : resolvedRepo;
-    if (isPathInsideDirectory(realTarget, realRepo)) {
-      throw new Error(
-        'BACKUP SAFETY REFUSAL: Resolved backup artifact path escapes into the public repository.',
-      );
-    }
+  const realRepo = fs.existsSync(resolvedRepo) ? fs.realpathSync(resolvedRepo) : resolvedRepo;
+  const realTarget = resolveRealPathRejectingSymlinks(resolvedTarget);
+  if (isPathInsideDirectory(realTarget, realRepo)) {
+    throw new Error(
+      'BACKUP SAFETY REFUSAL: Resolved backup artifact path escapes into the public repository.',
+    );
   }
 
   return resolvedTarget;

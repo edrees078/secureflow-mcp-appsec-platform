@@ -18,6 +18,9 @@ const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(TEST_DIR, '../../../..');
 const DEMO_COMPOSE_PATH = path.join(REPO_ROOT, 'infra/demo/compose.demo.yaml');
 const DEMO_STACK_SCRIPT_PATH = path.join(REPO_ROOT, 'scripts/demo-stack.mjs');
+const DEMO_BACKUP_SCRIPT_PATH = path.join(REPO_ROOT, 'scripts/demo-backup.mjs');
+const DEMO_RESTORE_SCRIPT_PATH = path.join(REPO_ROOT, 'scripts/demo-restore.mjs');
+const DEMO_VERIFY_BACKUP_SCRIPT_PATH = path.join(REPO_ROOT, 'scripts/verify-demo-backup-restore.mjs');
 const API_SERVER_PATH = path.join(REPO_ROOT, 'apps/api/src/server.ts');
 const MCP_SERVER_PATH = path.join(REPO_ROOT, 'apps/mcp-server/src/server.ts');
 const WEB_SERVER_PATH = path.join(REPO_ROOT, 'apps/web/server/serve-dist.mjs');
@@ -229,5 +232,43 @@ describe('8B.3 Operational Readiness, Graceful Shutdown & PostgreSQL Backup/Rest
     expect(() => verifyBackupBundleIntegrity(incompleteDir, { repoRoot: REPO_ROOT })).toThrow(
       /Missing archive file 'keycloak_demo\.dump'/i,
     );
+  });
+
+  it('rejects ancestor symlink/junction escapes for non-existent target paths, prevents PGPASSWORD argv exposure, and enforces fail-closed restore ordering', () => {
+    // 1. Ancestor symlink/junction pointing into the repository is rejected even when the final child path does not exist yet
+    const externalParent = createTempExternalDir('sf-junction-parent-');
+    const linkPath = path.join(externalParent, 'link-to-repo');
+    const symlinkType = process.platform === 'win32' ? 'junction' : 'dir';
+    fs.symlinkSync(REPO_ROOT, linkPath, symlinkType);
+
+    expect(() =>
+      validateBackupArtifactDirectory({
+        targetDir: path.join(linkPath, 'nested', 'new-backup-bundle'),
+        repoRoot: REPO_ROOT,
+      }),
+    ).toThrow(/symbolic links or junctions/i);
+
+    // 2. Backup/restore scripts must pass PGPASSWORD via env (never `PGPASSWORD=<val>` in docker exec argv)
+    for (const scriptPath of [
+      DEMO_BACKUP_SCRIPT_PATH,
+      DEMO_RESTORE_SCRIPT_PATH,
+      DEMO_VERIFY_BACKUP_SCRIPT_PATH,
+    ]) {
+      const src = fs.readFileSync(scriptPath, 'utf8');
+      expect(src).not.toMatch(/PGPASSWORD=\$\{/);
+      expect(src).toContain("'PGPASSWORD'");
+    }
+
+    // 3. demo-restore.mjs has no --skip-service-restart bypass and validates target before stopping/dropping
+    const restoreSrc = fs.readFileSync(DEMO_RESTORE_SCRIPT_PATH, 'utf8');
+    expect(restoreSrc).not.toContain('skip-service-restart');
+    const validateIdx = restoreSrc.indexOf('validateBackupTarget(');
+    const stopIdx = restoreSrc.indexOf("'stop'");
+    const dropIdx = restoreSrc.indexOf('DROP DATABASE IF EXISTS');
+    const restartIdx = restoreSrc.indexOf("'up'");
+    expect(validateIdx).toBeGreaterThan(-1);
+    expect(stopIdx).toBeGreaterThan(validateIdx);
+    expect(dropIdx).toBeGreaterThan(stopIdx);
+    expect(restartIdx).toBeGreaterThan(dropIdx);
   });
 });

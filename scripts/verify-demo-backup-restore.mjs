@@ -84,7 +84,7 @@ function runDemoPsql(ownerUser, ownerPass, database, sql) {
     [
       'exec',
       '-e',
-      `PGPASSWORD=${ownerPass}`,
+      'PGPASSWORD',
       'secureflow-demo-postgres',
       'psql',
       '-U',
@@ -100,6 +100,7 @@ function runDemoPsql(ownerUser, ownerPass, database, sql) {
     ],
     {
       cwd: REPO_ROOT,
+      env: { ...process.env, PGPASSWORD: ownerPass },
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: 30_000,
@@ -405,7 +406,7 @@ function verifyAppRoleLeastPrivilegeAfterRestore(appUser, appPass) {
       [
         'exec',
         '-e',
-        `PGPASSWORD=${appPass}`,
+        'PGPASSWORD',
         'secureflow-demo-postgres',
         'psql',
         '-U',
@@ -419,6 +420,7 @@ function verifyAppRoleLeastPrivilegeAfterRestore(appUser, appPass) {
       ],
       {
         cwd: REPO_ROOT,
+        env: { ...process.env, PGPASSWORD: appPass },
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'pipe'],
         timeout: 15_000,

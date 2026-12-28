@@ -41,7 +41,6 @@ function parseArgs(argv) {
   const opts = {
     fromDir: '',
     containerName: 'secureflow-demo-postgres',
-    skipServiceRestart: false,
   };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -51,8 +50,6 @@ function parseArgs(argv) {
     } else if (arg === '--container' && argv[i + 1]) {
       opts.containerName = argv[i + 1];
       i += 1;
-    } else if (arg === '--skip-service-restart') {
-      opts.skipServiceRestart = true;
     } else {
       throw new Error(`Unknown or incomplete argument: ${arg}`);
     }
@@ -92,7 +89,7 @@ function runPsql(containerName, ownerUser, ownerPass, database, sql) {
     [
       'exec',
       '-e',
-      `PGPASSWORD=${ownerPass}`,
+      'PGPASSWORD',
       containerName,
       'psql',
       '-U',
@@ -106,7 +103,7 @@ function runPsql(containerName, ownerUser, ownerPass, database, sql) {
       '-c',
       sql,
     ],
-    { timeout: 30_000 },
+    { env: { ...process.env, PGPASSWORD: ownerPass }, timeout: 30_000 },
   )
     .toString('utf8')
     .trim();
@@ -239,7 +236,6 @@ function verifyRestoredRowCounts(containerName, ownerUser, ownerPass, entries) {
 export async function restoreDemoBackup({
   fromDir,
   containerName = 'secureflow-demo-postgres',
-  skipServiceRestart = false,
 } = {}) {
   // 1. Fail-closed bundle integrity & containment validation BEFORE touching Docker/DB
   const verified = verifyBackupBundleIntegrity(fromDir, {
@@ -252,7 +248,7 @@ export async function restoreDemoBackup({
   const ownerPass = savedEnv.DEMO_POSTGRES_PASSWORD;
   const composeEnv = { ...process.env, ...savedEnv };
 
-  // 2. Fail-closed target & role separation validation
+  // 2. Fail-closed target & role separation validation BEFORE any destructive operation
   const target = validateBackupTarget({
     containerName,
     databaseNames: verified.entries.map((e) => e.database),
@@ -262,23 +258,22 @@ export async function restoreDemoBackup({
 
   const dependentServices = ['demo-proxy', 'demo-web', 'demo-api', 'demo-mcp', 'demo-keycloak'];
 
-  // 3. Gracefully stop dependent app/OIDC services so active connections do not block restore
-  if (!skipServiceRestart) {
-    runDocker(
-      [
-        'compose',
-        '-p',
-        DEMO_PROJECT,
-        '-f',
-        DEMO_COMPOSE_FILE,
-        'stop',
-        '--timeout',
-        SHUTDOWN_TIMEOUT_SECONDS,
-        ...dependentServices,
-      ],
-      { env: composeEnv, stdio: 'inherit', timeout: 90_000 },
-    );
-  }
+  // 3. Always stop dependent app/OIDC services before destructive DB restore so a failed
+  //    or interrupted restore can never expose a partially restored deployment as healthy.
+  runDocker(
+    [
+      'compose',
+      '-p',
+      DEMO_PROJECT,
+      '-f',
+      DEMO_COMPOSE_FILE,
+      'stop',
+      '--timeout',
+      SHUTDOWN_TIMEOUT_SECONDS,
+      ...dependentServices,
+    ],
+    { env: composeEnv, stdio: 'inherit', timeout: 90_000 },
+  );
 
   // 4. Recreate each isolated demo database and restore from verified custom-format dump
   for (const entry of verified.entries) {
@@ -314,7 +309,7 @@ export async function restoreDemoBackup({
         'exec',
         '-i',
         '-e',
-        `PGPASSWORD=${ownerPass}`,
+        'PGPASSWORD',
         target.containerName,
         'pg_restore',
         '-U',
@@ -325,7 +320,7 @@ export async function restoreDemoBackup({
         '--no-privileges',
         '--exit-on-error',
       ],
-      { input: dumpBytes, timeout: 180_000 },
+      { env: { ...process.env, PGPASSWORD: ownerPass }, input: dumpBytes, timeout: 180_000 },
     );
   }
 
@@ -354,15 +349,14 @@ export async function restoreDemoBackup({
     verified.entries,
   );
 
-  // 7. Restart dependent demo services and wait for healthy readiness
-  if (!skipServiceRestart) {
-    runDocker(
-      ['compose', '-p', DEMO_PROJECT, '-f', DEMO_COMPOSE_FILE, 'up', '-d', ...dependentServices],
-      { env: composeEnv, stdio: 'inherit', timeout: 120_000 },
-    );
-    await waitForDemoServicesHealthy();
-    await waitForRestoredHttpsReadiness(savedEnv.DEMO_HTTPS_PORT || '8443');
-  }
+  // 7. Restart dependent demo services ONLY after restore, privilege re-provisioning, and
+  //    row-count verification all succeed, then wait for healthy + HTTPS readiness.
+  runDocker(
+    ['compose', '-p', DEMO_PROJECT, '-f', DEMO_COMPOSE_FILE, 'up', '-d', ...dependentServices],
+    { env: composeEnv, stdio: 'inherit', timeout: 120_000 },
+  );
+  await waitForDemoServicesHealthy();
+  await waitForRestoredHttpsReadiness(savedEnv.DEMO_HTTPS_PORT || '8443');
 
   return {
     bundleDir: verified.bundleDir,

@@ -99,7 +99,7 @@ function runPgQueryScalar(containerName, ownerUser, ownerPass, database, sql) {
     [
       'exec',
       '-e',
-      `PGPASSWORD=${ownerPass}`,
+      'PGPASSWORD',
       containerName,
       'psql',
       '-U',
@@ -113,6 +113,7 @@ function runPgQueryScalar(containerName, ownerUser, ownerPass, database, sql) {
     ],
     {
       cwd: REPO_ROOT,
+      env: { ...process.env, PGPASSWORD: ownerPass },
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: 30_000,
@@ -190,113 +191,122 @@ export function createDemoBackup({
     repoRoot: REPO_ROOT,
   });
 
+  const existedBefore = fs.existsSync(bundleDir);
   fs.mkdirSync(bundleDir, { recursive: true, mode: 0o700 });
   fs.chmodSync(bundleDir, 0o700);
 
-  const pgVersion = runPgQueryScalar(
-    target.containerName,
-    target.backupRole,
-    creds.ownerPass,
-    target.databaseNames[0],
-    'SHOW server_version;',
-  );
-
-  const manifestEntries = [];
-
-  for (const dbName of target.databaseNames) {
-    const fileName = `${dbName}.dump`;
-    const dumpPath = path.join(bundleDir, fileName);
-
-    const dumpBuffer = execFileSync(
-      'docker',
-      [
-        'exec',
-        '-e',
-        `PGPASSWORD=${creds.ownerPass}`,
-        target.containerName,
-        'pg_dump',
-        '-U',
-        target.backupRole,
-        '-d',
-        dbName,
-        '--format=custom',
-        '--compress=6',
-        '--no-owner',
-        '--no-privileges',
-      ],
-      {
-        cwd: REPO_ROOT,
-        stdio: ['ignore', 'pipe', 'pipe'],
-        maxBuffer: 128 * 1024 * 1024,
-        timeout: 120_000,
-      },
-    );
-
-    if (!isValidPgCustomDumpHeader(dumpBuffer)) {
-      throw new Error(`pg_dump output for '${dbName}' did not produce a valid PGDMP custom archive.`);
-    }
-
-    fs.writeFileSync(dumpPath, dumpBuffer, { mode: 0o600 });
-    fs.chmodSync(dumpPath, 0o600);
-
-    // Verify pg_restore can parse the archive table of contents without exposing contents
-    execFileSync(
-      'docker',
-      ['exec', '-i', target.containerName, 'pg_restore', '--list'],
-      {
-        cwd: REPO_ROOT,
-        input: dumpBuffer,
-        stdio: ['pipe', 'pipe', 'pipe'],
-        maxBuffer: 16 * 1024 * 1024,
-        timeout: 60_000,
-      },
-    );
-
-    const sha256 = computeFileSha256(dumpPath);
-    const stat = fs.statSync(dumpPath);
-    const rowCounts = collectSanitizedRowCounts(
+  try {
+    const pgVersion = runPgQueryScalar(
       target.containerName,
       target.backupRole,
       creds.ownerPass,
-      dbName,
+      target.databaseNames[0],
+      'SHOW server_version;',
     );
 
-    manifestEntries.push({
-      database: dbName,
-      fileName,
-      sizeBytes: stat.size,
-      sha256,
-      rowCounts,
+    const manifestEntries = [];
+
+    for (const dbName of target.databaseNames) {
+      const fileName = `${dbName}.dump`;
+      const dumpPath = path.join(bundleDir, fileName);
+
+      const dumpBuffer = execFileSync(
+        'docker',
+        [
+          'exec',
+          '-e',
+          'PGPASSWORD',
+          target.containerName,
+          'pg_dump',
+          '-U',
+          target.backupRole,
+          '-d',
+          dbName,
+          '--format=custom',
+          '--compress=6',
+          '--no-owner',
+          '--no-privileges',
+        ],
+        {
+          cwd: REPO_ROOT,
+          env: { ...process.env, PGPASSWORD: creds.ownerPass },
+          stdio: ['ignore', 'pipe', 'pipe'],
+          maxBuffer: 128 * 1024 * 1024,
+          timeout: 120_000,
+        },
+      );
+
+      if (!isValidPgCustomDumpHeader(dumpBuffer)) {
+        throw new Error(`pg_dump output for '${dbName}' did not produce a valid PGDMP custom archive.`);
+      }
+
+      fs.writeFileSync(dumpPath, dumpBuffer, { mode: 0o600 });
+      fs.chmodSync(dumpPath, 0o600);
+
+      // Verify pg_restore can parse the archive table of contents without exposing contents
+      execFileSync(
+        'docker',
+        ['exec', '-i', target.containerName, 'pg_restore', '--list'],
+        {
+          cwd: REPO_ROOT,
+          input: dumpBuffer,
+          stdio: ['pipe', 'pipe', 'pipe'],
+          maxBuffer: 16 * 1024 * 1024,
+          timeout: 60_000,
+        },
+      );
+
+      const sha256 = computeFileSha256(dumpPath);
+      const stat = fs.statSync(dumpPath);
+      const rowCounts = collectSanitizedRowCounts(
+        target.containerName,
+        target.backupRole,
+        creds.ownerPass,
+        dbName,
+      );
+
+      manifestEntries.push({
+        database: dbName,
+        fileName,
+        sizeBytes: stat.size,
+        sha256,
+        rowCounts,
+      });
+    }
+
+    const manifest = {
+      version: BACKUP_MANIFEST_VERSION,
+      format: BACKUP_ARCHIVE_FORMAT,
+      backupId,
+      createdAt: new Date().toISOString(),
+      container: target.containerName,
+      postgresVersion: pgVersion,
+      databases: manifestEntries,
+    };
+
+    const manifestPath = path.join(bundleDir, 'backup-manifest.json');
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), {
+      encoding: 'utf8',
+      mode: 0o600,
     });
+    fs.chmodSync(manifestPath, 0o600);
+
+    // Self-verify the written bundle fail-closed before reporting success
+    const verified = verifyBackupBundleIntegrity(bundleDir, {
+      repoRoot: REPO_ROOT,
+      requiredDatabases: target.databaseNames,
+    });
+
+    return {
+      bundleDir: verified.bundleDir,
+      manifest: verified.manifest,
+    };
+  } catch (err) {
+    if (!existedBefore) {
+      fs.rmSync(bundleDir, { recursive: true, force: true });
+    }
+    throw err;
   }
-
-  const manifest = {
-    version: BACKUP_MANIFEST_VERSION,
-    format: BACKUP_ARCHIVE_FORMAT,
-    backupId,
-    createdAt: new Date().toISOString(),
-    container: target.containerName,
-    postgresVersion: pgVersion,
-    databases: manifestEntries,
-  };
-
-  const manifestPath = path.join(bundleDir, 'backup-manifest.json');
-  fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), {
-    encoding: 'utf8',
-    mode: 0o600,
-  });
-  fs.chmodSync(manifestPath, 0o600);
-
-  // Self-verify the written bundle fail-closed before reporting success
-  const verified = verifyBackupBundleIntegrity(bundleDir, {
-    repoRoot: REPO_ROOT,
-    requiredDatabases: target.databaseNames,
-  });
-
-  return {
-    bundleDir: verified.bundleDir,
-    manifest: verified.manifest,
-  };
 }
 
 const isMainEntry =
