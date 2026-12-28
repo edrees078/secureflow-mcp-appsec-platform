@@ -28,16 +28,16 @@ flowchart LR
   end
 
   subgraph Edge["Edge Network (demo-edge)"]
-    Proxy["Nginx Reverse Proxy\nTLS 1.2/1.3 + HSTS + Rate Limits\n101:101 read-only"]
-    Web["Web SPA Server\napps/web (zero node_modules)\nCSP + XFO + nosniff"]
-    Api["REST BFF API\napps/api (Express 5)\nSession + CSRF + RBAC"]
-    Mcp["MCP Resource Server\napps/mcp-server (SDK v2)\nOAuth 2.1 + Read-Only Tools"]
-    KC["Keycloak 26.8.4\nOIDC / OAuth 2.1 IdP"]
+    Proxy["Nginx Reverse Proxy<br/>TLS 1.2/1.3 + HSTS + Rate Limits<br/>101:101 read-only"]
+    Web["Web SPA Server<br/>apps/web (zero node_modules)<br/>CSP + XFO + nosniff"]
+    Api["REST BFF API<br/>apps/api (Express 5)<br/>Session + CSRF + RBAC"]
+    Mcp["MCP Resource Server<br/>apps/mcp-server (SDK v2)<br/>OAuth 2.1 + Read-Only Tools"]
+    KC["Keycloak 26.8.4<br/>OIDC / OAuth 2.1 IdP"]
   end
 
   subgraph Backend["Internal Network (demo-backend, internal: true)"]
-    Init["One-Shot Migrator\ndemo-db-init\nOwner Role + Provisioning"]
-    PG[("PostgreSQL 17\nsecureflow_demo + keycloak_demo\nsecureflow_app least privilege")]
+    Init["One-Shot Migrator<br/>demo-db-init<br/>Owner Role + Provisioning"]
+    PG[("PostgreSQL 17<br/>secureflow_demo + keycloak_demo<br/>secureflow_app least privilege")]
   end
 
   Browser -->|"HTTPS (app.secureflow.localhost)"| Proxy

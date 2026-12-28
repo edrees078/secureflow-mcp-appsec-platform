@@ -29,20 +29,20 @@ SecureFlow is built as a modular monolith with ESLint-enforced package boundarie
 
 ```mermaid
 flowchart LR
-  User["Browser User\n(Analyst / Dev / Admin)"] -->|"HTTPS :8443\napp / auth .secureflow.localhost"| Proxy
-  Agent["Authorized MCP Client\n(OAuth 2.1 PKCE S256)"] -->|"HTTPS :8443\nmcp.secureflow.localhost"| Proxy
+  User["Browser User<br/>(Analyst / Dev / Admin)"] -->|"HTTPS :8443<br/>app / auth .secureflow.localhost"| Proxy
+  Agent["Authorized MCP Client<br/>(OAuth 2.1 PKCE S256)"] -->|"HTTPS :8443<br/>mcp.secureflow.localhost"| Proxy
 
   subgraph Edge["demo-edge Network"]
-    Proxy["Nginx Reverse Proxy\n(secureflow-proxy:demo)"]
-    Web["React + Vite SPA\n(secureflow-web:demo)"]
-    Api["Express 5 REST BFF\n(secureflow-api:demo)"]
-    Mcp["MCP Resource Server\n(secureflow-mcp-server:demo)"]
-    KC["Keycloak 26.8.4\n(OIDC / OAuth 2.1 IdP)"]
+    Proxy["Nginx Reverse Proxy<br/>(secureflow-proxy:demo)"]
+    Web["React + Vite SPA<br/>(secureflow-web:demo)"]
+    Api["Express 5 REST BFF<br/>(secureflow-api:demo)"]
+    Mcp["MCP Resource Server<br/>(secureflow-mcp-server:demo)"]
+    KC["Keycloak 26.8.4<br/>(OIDC / OAuth 2.1 IdP)"]
   end
 
   subgraph Backend["demo-backend (internal: true)"]
-    Migrator["One-Shot Migrator\n(secureflow-migrator:demo)"]
-    PG[("PostgreSQL 17\n(secureflow-postgres:demo)")]
+    Migrator["One-Shot Migrator<br/>(secureflow-migrator:demo)"]
+    PG[("PostgreSQL 17<br/>(secureflow-postgres:demo)")]
   end
 
   Proxy --> Web
